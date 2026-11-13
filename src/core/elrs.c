@@ -809,6 +809,8 @@ void elrs_watchdog_start() {
 }
 
 static void handle_osd(uint8_t payload[], uint8_t size) {
+    if (size < 1)
+        return;
     switch (payload[0]) {
     case 0x00: // hearbeat
         break;
@@ -822,6 +824,8 @@ static void handle_osd(uint8_t payload[], uint8_t size) {
         break;
     case 0x03: // write string
     {
+        if (size < 4 || payload[1] >= HD_VMAX || payload[2] >= HD_HMAX)
+            break;
         uint8_t row = payload[1];
         uint8_t col = payload[2];
         uint8_t attr = payload[3];
