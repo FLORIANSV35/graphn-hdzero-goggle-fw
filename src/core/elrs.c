@@ -81,6 +81,30 @@ static uint8_t input_buffer[MSP_PORT_INBUF_SIZE];
 static mspPacket_t packet;
 static uint8_t crc;
 
+// A packet whose bytes stop coming is abandoned after this long, so a lost or
+// corrupted byte cannot leave the parser swallowing every later packet.
+#define MSP_PACKET_TIMEOUT_MS 200
+static uint32_t msp_last_byte_ms;
+static uint32_t msp_rx_bytes, msp_rx_packets, msp_crc_errors, msp_resyncs;
+
+static uint32_t msp_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)(ts.tv_sec * 1000u + ts.tv_nsec / 1000000u);
+}
+
+// Drop the packet being received and wait for the next '$'.
+static void msp_parser_reset(const char *why) {
+    if (input_state != MSP_IDLE) {
+        msp_resyncs++;
+        if (msp_resyncs <= 20 || msp_resyncs % 100 == 0)
+            LOGW("[ELRS] MSP parser resync #%u: %s (state %d, %u bytes in)", msp_resyncs, why,
+                 (int)input_state, (unsigned)offset);
+    }
+    input_state = MSP_IDLE;
+    offset = 0;
+}
+
 static int fd_esp32 = -1;
 static sem_t response_semaphore;
 static mspPacket_t response_packet;
@@ -247,6 +271,9 @@ void elrs_init() {
 
 void esp32_handler_set_uart(uint32_t fd_uart) {
     fd_esp32 = fd_uart;
+    // The backpack is (re)started: forget any half-received packet.
+    input_state = MSP_IDLE;
+    offset = 0;
 }
 
 uint8_t msp_crc8_dvb_s2(uint8_t crc, uint8_t a) {
@@ -263,6 +290,13 @@ uint8_t msp_crc8_dvb_s2(uint8_t crc, uint8_t a) {
 
 bool esp32_handler_process_byte(uint8_t c) {
     bool processed_byte = false;
+
+    uint32_t now = msp_now_ms();
+    if (input_state != MSP_IDLE && now - msp_last_byte_ms > MSP_PACKET_TIMEOUT_MS)
+        msp_parser_reset("timeout");
+    msp_last_byte_ms = now;
+    msp_rx_bytes++;
+
     switch (input_state) {
 
     case MSP_IDLE:
@@ -329,6 +363,13 @@ bool esp32_handler_process_byte(uint8_t c) {
             packet.flags = header->flags;
             // reset the offset iterator for re-use in payload below
             offset = 0;
+            // Bytes the sender leaves out read as 0, not as the previous packet's data
+            memset(packet.payload, 0, sizeof(packet.payload));
+            if (packet.payload_size > MSP_PORT_INBUF_SIZE) {
+                // Cannot be one of ours (and would not fit): a corrupt header.
+                msp_parser_reset("payload too large");
+                break;
+            }
             if (packet.payload_size == 0)
                 input_state = MSP_CHECKSUM_V2_NATIVE;
             else
@@ -353,8 +394,10 @@ bool esp32_handler_process_byte(uint8_t c) {
         input_state = MSP_IDLE;
         // Assert that the checksums match
         if (crc == c) {
+            msp_rx_packets++;
             msp_process_packet();
         } else {
+            msp_crc_errors++;
             LOGE("CRC failure on MSP packet - Got %d expected %d", c, crc);
         }
         input_state = MSP_IDLE;
@@ -373,6 +416,8 @@ bool esp32_handler_process_byte(uint8_t c) {
 }
 
 void esp32_handler_timeout() {
+    if (input_state != MSP_IDLE && msp_now_ms() - msp_last_byte_ms > MSP_PACKET_TIMEOUT_MS)
+        msp_parser_reset("idle timeout");
     if (record_time != 0 && record_time <= time(NULL)) {
         record_time = 0;
         dvr_cmd(record_state);
