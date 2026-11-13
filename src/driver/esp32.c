@@ -124,7 +124,7 @@ void esp32_rx() {
         bool processed = esp32_handler_process_byte(ch);
         if (!processed)
             buffer[i++] = ch;
-        if ((processed && i > 0) || buffer[i - 1] == '\n' || i == 80) {
+        if (i > 0 && (processed || buffer[i - 1] == '\n' || i == 80)) {
             buffer[i - 1] = 0;
             LOGD("[ESP] %s", buffer);
             i = 0;
