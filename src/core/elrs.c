@@ -672,6 +672,10 @@ void msp_cancel_await() {
 }
 
 void msp_send_packet(uint16_t function, mspPacketType_e type, uint16_t payload_size, uint8_t *payload) {
+    // Backpack off (or being power-cycled): the fd is closed and its number may already
+    // belong to another file.
+    if (fd_esp32 < 0)
+        return;
     uint8_t buffer[16] = {'$', 'X', type, 0x00, function & 0xFF, function >> 8, payload_size & 0xFF, payload_size >> 8};
     memcpy(buffer + 8, payload, payload_size);
     uint8_t crc = 0;

@@ -100,6 +100,7 @@ void disable_esp32() {
         gpio_set(GPIO_ESP32_EN, 0);
         stopping = true;
         pthread_join(tid, NULL);
+        esp32_handler_set_uart((uint32_t)-1); // no more MSP writes to this fd
         uart_close(fd_esp32);
         fd_esp32 = -1;
     }
