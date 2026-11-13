@@ -17,17 +17,23 @@
 
 #include "dm5680_emu.h"
 
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include <log/log.h>
 
 #include "driver/uart.h"
+#include "core/elrs.h"
+#include "driver/dm6302.h"
+#include "driver/esp32.h"
+#include "driver/rtc.h"
 
 // Canned telemetry the mock reports. Values chosen to look like a healthy link.
 #define EMU_RX_VER   0x0F // receiver firmware version byte
@@ -56,6 +62,12 @@ static emu_port_t g_ports[2];
 //                           (cold-start "receiver not listening" case)
 //   HDZ_EMU_FUZZ=1          also send malformed/random frames on both UARTs
 //   HDZ_EMU_SEED=S          seed of the fuzzer (default 1)
+//   HDZ_EMU_ESP_FUZZ=1      mock ELRS backpack on UART3: MSPv2 packets, valid and
+//                           corrupt (bad size/CRC, junk, truncated). The app only
+//                           opens UART3 when [elrs] enable=1 in setting.ini.
+//   HDZ_EMU_ESP_TEST=mode   one targeted scenario on the backpack link / drivers, for
+//                           comparing two firmware versions (valid, trunc, cycle, huge,
+//                           rtc, osd1, osd2, osd3, fd, dm6302)
 static uint32_t g_silent_ms = 0;
 static struct timespec g_t0;
 
@@ -208,6 +220,201 @@ static void *fuzz_thread(void *arg) {
     return NULL;
 }
 
+// ---- mock ELRS backpack (UART3) ------------------------------------------------
+
+static uint8_t msp_crc(uint8_t crc, uint8_t a) {
+    crc ^= a;
+    for (int i = 0; i < 8; i++)
+        crc = (crc & 0x80) ? (uint8_t)((crc << 1) ^ 0xD5) : (uint8_t)(crc << 1);
+    return crc;
+}
+
+static void *esp_fuzz_thread(void *arg) {
+    static const uint16_t funcs[] = {0x0300, 0x0301, 0x0302, 0x0303, 0x0304, 0x0305, 0x0306, 0x0307,
+                                     0x0308, 0x0309, 0x030A, 0x030B, 0x030D, 0x030E, 0x030F, 0x00B6,
+                                     0x0381, 0x0382};
+    unsigned seed = (unsigned)(uintptr_t)arg;
+    int fd = -1;
+    for (;;) {
+        int cur = uart_emu_peer_fd(3);
+        if (cur < 0) {
+            usleep(200000);
+            continue;
+        }
+        if (cur != fd) {
+            fd = cur; // the backpack was power-cycled: new socketpair
+            LOGI("dm5680_emu: ESP mock attached on UART3");
+            usleep(300000);
+        }
+        uint8_t drain[256];
+        while (recv(fd, drain, sizeof(drain), MSG_DONTWAIT) > 0)
+            ;
+
+        uint8_t f[160];
+        size_t n = 0;
+        int kind = rand_r(&seed) % 100;
+        if (kind < 8) { // junk
+            n = 1 + rand_r(&seed) % 40;
+            for (size_t i = 0; i < n; i++)
+                f[i] = (uint8_t)rand_r(&seed);
+        } else {
+            uint16_t fn = (rand_r(&seed) % 10 == 0) ? (uint16_t)rand_r(&seed)
+                                                    : funcs[rand_r(&seed) % (sizeof(funcs) / sizeof(funcs[0]))];
+            int r = rand_r(&seed) % 100;
+            uint16_t size = (uint16_t)(rand_r(&seed) % 12);
+            if (r < 25)
+                size = (uint16_t)(rand_r(&seed) % 81); // may exceed the 64-byte buffer
+            if (r > 95)
+                size = 0xFFFF; // corrupt header
+            if (fn == 0x00B6 && r % 2) // OSD element: random row/col/attr/string
+                size = (uint16_t)(4 + rand_r(&seed) % 40);
+            f[0] = '$';
+            f[1] = 'X';
+            f[2] = (rand_r(&seed) % 4) ? '<' : '>';
+            f[3] = 0;
+            f[4] = fn & 0xFF;
+            f[5] = fn >> 8;
+            f[6] = size & 0xFF;
+            f[7] = size >> 8;
+            size_t body = size > 100 ? 100 : size;
+            for (size_t i = 0; i < body; i++)
+                f[8 + i] = (uint8_t)rand_r(&seed);
+            if (fn == 0x00B6 && body >= 4 && (r % 2 == 0))
+                f[8] = (uint8_t)(rand_r(&seed) % 6); // valid-ish OSD subcommand
+            uint8_t crc = 0;
+            for (size_t i = 3; i < 8 + body; i++)
+                crc = msp_crc(crc, f[i]);
+            if (rand_r(&seed) % 10 == 0)
+                crc ^= 0x5A; // bad checksum
+            f[8 + body] = crc;
+            n = 9 + body;
+            if (rand_r(&seed) % 100 < 12) { // truncated: the rest never comes
+                n = 2 + (size_t)(rand_r(&seed) % (n - 2));
+                ssize_t rc = send(fd, f, n, MSG_NOSIGNAL); // peer may be closed by a power-cycle
+                (void)rc;
+                usleep(250000 + (rand_r(&seed) % 100000)); // longer than the packet timeout
+                continue;
+            }
+        }
+        ssize_t rc = send(fd, f, n, MSG_NOSIGNAL); // peer may be closed by a power-cycle
+        (void)rc;
+        usleep(1000 + rand_r(&seed) % 9000);
+    }
+    return NULL;
+}
+
+// ---- targeted scenarios (HDZ_EMU_ESP_TEST) --------------------------------------
+
+static size_t t_frame(uint8_t *f, uint16_t fn, const uint8_t *pl, uint16_t size) {
+    f[0] = '$'; f[1] = 'X'; f[2] = '<'; f[3] = 0;
+    f[4] = fn & 0xFF; f[5] = fn >> 8; f[6] = size & 0xFF; f[7] = size >> 8;
+    if (size)
+        memcpy(&f[8], pl, size);
+    uint8_t crc = 0;
+    for (size_t i = 3; i < (size_t)8 + size; i++)
+        crc = msp_crc(crc, f[i]);
+    f[8 + size] = crc;
+    return 9 + (size_t)size;
+}
+
+static void t_send(int fd, const uint8_t *b, size_t n) {
+    ssize_t rc = send(fd, b, n, MSG_NOSIGNAL);
+    (void)rc;
+}
+
+static int t_wait_peer(void) {
+    int fd;
+    while ((fd = uart_emu_peer_fd(3)) < 0)
+        usleep(200000);
+    usleep(500000);
+    return fd;
+}
+
+static void t_valid_burst(int fd, int count, int gap_us) {
+    uint8_t f[32];
+    for (int i = 0; i < count; i++) {
+        size_t n = t_frame(f, 0x0309, NULL, 0); // MSP_GET_BAT_VOLTS
+        t_send(fd, f, n);
+        usleep(gap_us);
+    }
+}
+
+static void *esp_test_thread(void *arg) {
+    const char *mode = (const char *)arg;
+    uint8_t f[160], pl[100];
+    int fd = t_wait_peer();
+    LOGI("TEST %s: start", mode);
+
+    if (!strcmp(mode, "valid")) {
+        t_valid_burst(fd, 20, 50000);
+    } else if (!strcmp(mode, "trunc") || !strcmp(mode, "cycle")) {
+        t_valid_burst(fd, 3, 50000);
+        memset(pl, 0x11, sizeof(pl));
+        size_t n = t_frame(f, 0x0309, pl, 40); // header says 40 bytes, only 10 come
+        t_send(fd, f, 8 + 10);
+        if (!strcmp(mode, "cycle")) {
+            usleep(20000);
+            LOGI("TEST cycle: power-cycling the backpack");
+            disable_esp32();
+            enable_esp32();
+            usleep(500000);
+            fd = uart_emu_peer_fd(3);
+        } else {
+            usleep(1000000);
+        }
+        (void)n;
+        LOGI("TEST %s: sending 8 valid packets", mode);
+        t_valid_burst(fd, 8, 20000);
+    } else if (!strcmp(mode, "huge")) {
+        t_valid_burst(fd, 3, 50000);
+        uint8_t h[8] = {'$', 'X', '<', 0, 0x09, 0x03, 0xFF, 0xFF}; // size 65535
+        t_send(fd, h, 8);
+        for (int i = 0; i < 3; i++) {
+            memset(pl, 0x22, sizeof(pl));
+            t_send(fd, pl, 100);
+            usleep(20000);
+        }
+        usleep(500000);
+        LOGI("TEST huge: sending 8 valid packets");
+        t_valid_burst(fd, 8, 20000);
+    } else if (!strcmp(mode, "rtc")) {
+        uint8_t d[6] = {255, 255, 255, 255, 255, 255}; // year 2155, month 256, ...
+        size_t n = t_frame(f, 0x030E, d, 6);
+        t_send(fd, f, n);
+        usleep(800000);
+        struct rtc_date rd;
+        rtc_get_clock(&rd);
+        LOGI("TEST rtc: RTC now y=%u m=%u d=%u", (unsigned)rd.year, (unsigned)rd.month, (unsigned)rd.day);
+        // what the Clock page does with the stored date
+        LOGI("TEST rtc: days in month = %d", rtc_days_per_month(rd.year, rd.month - 1));
+    } else if (!strncmp(mode, "osd", 3)) {
+        uint8_t o[8] = {3, 0, 0, 0, 'A', 'B', 0, 0};
+        uint16_t size = 6;
+        if (!strcmp(mode, "osd1")) { o[1] = 18; o[2] = 0; }        // row = HD_VMAX
+        if (!strcmp(mode, "osd2")) { o[1] = 17; o[2] = 60; }       // col past the line
+        if (!strcmp(mode, "osd3")) { o[1] = 17; o[2] = 0; size = 3; } // string length underflow
+        size_t n = t_frame(f, 0x00B6, o, size);
+        t_send(fd, f, n);
+        usleep(800000);
+    } else if (!strcmp(mode, "fd")) {
+        usleep(500000);
+        disable_esp32();
+        int f1 = open("/tmp/hdz_fdtest.bin", O_RDWR | O_CREAT | O_TRUNC, 0666);
+        LOGI("TEST fd: backpack off, an unrelated file got fd %d", f1);
+        msp_send_packet(0x0381, MSP_PACKET_COMMAND, 0, NULL); // MSP_GET_BP_VERSION
+        off_t sz = lseek(f1, 0, SEEK_END);
+        LOGI("TEST fd: the unrelated file received %ld bytes of MSP", (long)sz);
+        close(f1);
+    } else if (!strcmp(mode, "dm6302")) {
+        LOGI("TEST dm6302: SetChannel(low band, channel 11)");
+        DM6302_SetChannel(1, 10);
+        LOGI("TEST dm6302: SetChannel(race band, channel 16)");
+        DM6302_SetChannel(0, 15);
+    }
+    LOGI("TEST %s: done", mode);
+    return NULL;
+}
+
 void dm5680_emu_start(void) {
     int started = 0;
     clock_gettime(CLOCK_MONOTONIC, &g_t0);
@@ -231,6 +438,21 @@ void dm5680_emu_start(void) {
         if (pthread_create(&t, NULL, fuzz_thread, NULL) == 0) {
             pthread_detach(t);
             LOGI("dm5680_emu: fuzzer running");
+        }
+    }
+    const char *et = getenv("HDZ_EMU_ESP_TEST");
+    if (et && *et) {
+        pthread_t t;
+        if (pthread_create(&t, NULL, esp_test_thread, (void *)et) == 0)
+            pthread_detach(t);
+    }
+    const char *ef = getenv("HDZ_EMU_ESP_FUZZ");
+    if (ef && atoi(ef)) {
+        const char *sd = getenv("HDZ_EMU_SEED");
+        pthread_t t;
+        if (pthread_create(&t, NULL, esp_fuzz_thread, (void *)(uintptr_t)(sd ? (unsigned)atoi(sd) : 1u)) == 0) {
+            pthread_detach(t);
+            LOGI("dm5680_emu: ESP (backpack) fuzzer running");
         }
     }
     LOGI("dm5680_emu: mock receiver attached on %d UART(s) (version, valid channel, RSSI)", started);
