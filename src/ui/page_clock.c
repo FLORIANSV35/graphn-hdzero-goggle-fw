@@ -143,7 +143,15 @@ static void page_clock_build_options_from_date(struct rtc_date *date) {
 
     for (int i = 0; i < ITEM_FORMAT; ++i) {
         if (page_clock_items[i].data.obj) {
-            lv_dropdown_set_options(page_clock_items[i].data.obj, page_clock_options[i].list);
+            lv_obj_t *dd = page_clock_items[i].data.obj;
+            lv_dropdown_set_options(dd, page_clock_options[i].list);
+            // set_options() frees the old option text, but the list's label keeps pointing at it
+            // (set static when the list was last opened) and is laid out again before the next
+            // open: point it at the new text.
+            lv_obj_t *list = lv_dropdown_get_list(dd);
+            lv_obj_t *list_label = list ? lv_obj_get_child(list, 0) : NULL;
+            if (list_label)
+                lv_label_set_text_static(list_label, lv_dropdown_get_options(dd));
             lv_dropdown_set_selected(page_clock_items[i].data.obj, page_clock_get_dropdown_index(i, page_clock_options[i].entry));
         }
     }
