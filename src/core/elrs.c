@@ -598,7 +598,7 @@ void msp_process_packet() {
             }
             break;
         case MSP_SET_RTC:
-            if (packet.payload_size > 0) {
+            if (packet.payload_size >= 6) {
                 struct rtc_date rd;
                 rd.year = packet.payload[0] + 1900;
                 rd.month = packet.payload[1] + 1;
@@ -606,7 +606,11 @@ void msp_process_packet() {
                 rd.hour = packet.payload[3];
                 rd.min = packet.payload[4];
                 rd.sec = packet.payload[5];
-                rtc_set_clock(&rd);
+                // An out-of-range date would end up in the RTC and break the Clock page
+                if (rtc_has_valid_date(&rd) == 0)
+                    rtc_set_clock(&rd);
+                else
+                    LOGW("[ELRS] MSP_SET_RTC ignored: invalid date");
             }
             break;
         case MSP_SET_DVR_NAME:
