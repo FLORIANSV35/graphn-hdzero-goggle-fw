@@ -777,24 +777,38 @@ void elrs_clear_osd() {
 // A boot-time bring-up race can still occasionally leave the backpack ESP
 // wedged (see the readiness-gated power-on in main.c). This is a background
 // backstop: if the backpack stops answering a basic MSP heartbeat, power-
-// cycle it once. Capped at one recovery per session -- the backpack's own
-// EEPROM boot counter enters WiFi/bind mode after 3 boots within 30s (its
-// "triple tap" binding feature), and one initial boot plus one recovery boot
-// stays safely under that.
-#define ELRS_WATCHDOG_TICK_MS    2000
-#define ELRS_WATCHDOG_MISS_LIMIT 5 // ~10s of silence before recovering
+// cycle it. Recoveries are spaced at least ELRS_WATCHDOG_MIN_GAP_SEC apart and
+// capped per session -- the backpack's own EEPROM boot counter enters
+// WiFi/bind mode after 3 boots within 30s (its "triple tap" binding feature),
+// and boots a minute apart stay well clear of that.
+#define ELRS_WATCHDOG_TICK_MS        2000
+#define ELRS_WATCHDOG_MISS_LIMIT     5  // ~10s of silence before recovering
+#define ELRS_WATCHDOG_MAX_RECOVERIES 3
+#define ELRS_WATCHDOG_MIN_GAP_SEC    60
+#define ELRS_HEALTH_LOG_TICKS        15 // one health line every ~30s
 
 volatile time_t g_elrs_msp_busy_until = 0;
 static uint8_t watchdog_misses = 0;
-static bool watchdog_recovered = false;
+static uint8_t watchdog_recoveries = 0;
+static time_t watchdog_last_recovery = 0;
+static uint8_t watchdog_ticks = 0;
+static uint32_t watchdog_replies = 0;
 
 static void elrs_watchdog_timer(struct _lv_timer_t *timer) {
     uint8_t version[32] = {0};
     uint16_t size = sizeof(version) - 1;
 
-    if (!g_setting.elrs.enable || watchdog_recovered) {
+    if (!g_setting.elrs.enable || watchdog_recoveries >= ELRS_WATCHDOG_MAX_RECOVERIES) {
         lv_timer_del(timer);
         return;
+    }
+
+    if (++watchdog_ticks >= ELRS_HEALTH_LOG_TICKS) {
+        watchdog_ticks = 0;
+        LOGI("[ELRS] backpack health: rx_bytes=%u packets=%u crc_err=%u resync=%u heartbeat_replies=%u "
+             "misses=%u recoveries=%u",
+             msp_rx_bytes, msp_rx_packets, msp_crc_errors, msp_resyncs, watchdog_replies,
+             watchdog_misses, watchdog_recoveries);
     }
 
     if (time(NULL) < g_elrs_msp_busy_until)
@@ -802,13 +816,24 @@ static void elrs_watchdog_timer(struct _lv_timer_t *timer) {
 
     if (msp_read_resposne(MSP_GET_BP_VERSION, &size, version)) {
         watchdog_misses = 0;
+        watchdog_replies++;
         return;
     }
 
     msp_send_packet(MSP_GET_BP_VERSION, MSP_PACKET_COMMAND, 0, NULL);
     if (++watchdog_misses >= ELRS_WATCHDOG_MISS_LIMIT) {
-        LOGE("[ELRS] backpack heartbeat lost, power-cycling once");
-        watchdog_recovered = true;
+        time_t now = time(NULL);
+        if (watchdog_recoveries > 0 && now - watchdog_last_recovery < ELRS_WATCHDOG_MIN_GAP_SEC) {
+            watchdog_misses = ELRS_WATCHDOG_MISS_LIMIT; // keep counting, wait for the gap
+            return;
+        }
+        LOGE("[ELRS] backpack heartbeat lost (rx_bytes=%u packets=%u crc_err=%u resync=%u), "
+             "power-cycling (%u of %u)",
+             msp_rx_bytes, msp_rx_packets, msp_crc_errors, msp_resyncs, watchdog_recoveries + 1,
+             ELRS_WATCHDOG_MAX_RECOVERIES);
+        watchdog_recoveries++;
+        watchdog_last_recovery = now;
+        watchdog_misses = 0;
         disable_esp32();
         enable_esp32();
     }
