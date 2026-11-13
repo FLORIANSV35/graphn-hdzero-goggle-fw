@@ -149,9 +149,11 @@ static int get_freq_index(uint16_t const freq) {
 }
 
 static uint8_t hdz_ch2index(uint8_t is_lowband, uint8_t ch) {
-    uint8_t chan;
+    uint8_t chan = 0; // stays 0 for a channel that does not exist in this band
     if (is_lowband == SETTING_SOURCES_HDZERO_BAND_RACEBAND) {
-        if (ch <= 8) {
+        if (ch == 0) {
+            chan = 0;
+        } else if (ch <= 8) {
             chan = ch - 1 + (4 * 8); // Map R1..8
         } else if (ch == 9) {
             chan = 2 * 8; // Map E1
@@ -162,7 +164,7 @@ static uint8_t hdz_ch2index(uint8_t is_lowband, uint8_t ch) {
         } else if (ch == 12) {
             chan = 3 * 8 + 3; // Map F4
         }
-    } else {
+    } else if (ch >= 1 && ch <= 8) {
         chan = ch - 1 + 5 * 8; // Map L1..8
     }
     return chan;
@@ -482,7 +484,7 @@ void msp_process_packet() {
             } else if (g_source_info.source == SOURCE_AV_MODULE) {
                 ch = g_setting.source.analog_channel;
             }
-            freq = ch == 0 ? 0 : freq_table[ch - 1];
+            freq = (ch == 0 || ch > ANALOG_CHANNEL_NUM) ? 0 : freq_table[ch - 1];
             buf[0] = freq & 0xff;
             buf[1] = freq >> 8;
             msp_send_packet(MSP_GET_FREQ, MSP_PACKET_RESPONSE, sizeof(buf), buf);
