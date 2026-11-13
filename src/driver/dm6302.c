@@ -193,6 +193,13 @@ void DM6302_SetChannel(uint8_t band, uint8_t ch) {
     // band
     // 1: lowband
     // 0: race band
+    // tab[] holds BASE_CH_NUM race band entries then 8 low band ones. A channel
+    // saved for the other band (e.g. F4 after switching to low band) would read
+    // past the table and write garbage to the DM6302.
+    if (ch >= (band == 1 ? 8 : BASE_CH_NUM)) {
+        LOGE("DM6302_SetChannel: channel %d invalid for band %d, using channel 1", ch + 1, band);
+        ch = 0;
+    }
     if (band == 1)
         ch = ch + BASE_CH_NUM;
     SPI_Write(0, 0x6, 0xFF0, 0x00000018);
