@@ -36,6 +36,11 @@ void dvr_cmd(osd_dvr_cmd_t cmd);
 // True while recording and for a few seconds after a stop, while the record
 // process is still closing the clip: the video timing must not change then.
 bool dvr_is_busy(void);
+// Goggle 2: starts a manual analog recording that was held until the decoder locked.
+void dvr_analog_wait_tick(void);
+// True while a manual recording is armed but held for the analog video standard
+// to be detected (the OSD blinks the REC mark meanwhile).
+bool dvr_analog_start_waiting(void);
 void dvr_update_vi_conf(video_resolution_t fmt);
 void dvr_toggle();
 void dvr_star();

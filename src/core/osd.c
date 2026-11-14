@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <log/log.h>
@@ -211,7 +212,15 @@ void osd_rec_show(bool bShow) {
         lv_img_set_src(g_osd_hdzero.sd_rec[is_fhd], buf);
         lv_obj_clear_flag(g_osd_hdzero.sd_rec[is_fhd], LV_OBJ_FLAG_HIDDEN);
     } else {
-        if (dvr_is_recording) {
+        bool show_rec = dvr_is_recording;
+        if (!show_rec && dvr_analog_start_waiting()) {
+            // Recording armed, but the analog video standard is not detected
+            // yet: blink the REC mark until the recording really starts.
+            struct timespec ts;
+            clock_gettime(CLOCK_MONOTONIC, &ts);
+            show_rec = ((ts.tv_sec * 1000 + ts.tv_nsec / 1000000) / 400) % 2 == 0;
+        }
+        if (show_rec) {
             osd_resource_path(buf, "%s", is_fhd, recording_bmp);
             lv_img_set_src(g_osd_hdzero.sd_rec[is_fhd], buf);
             lv_obj_clear_flag(g_osd_hdzero.sd_rec[is_fhd], LV_OBJ_FLAG_HIDDEN);

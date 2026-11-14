@@ -16,6 +16,7 @@
 
 #include "../conf/targets.h"
 
+#include "core/app_state.h"
 #include "core/msp_displayport.h"
 #include "core/settings.h"
 #include "driver/dm5680.h"
@@ -700,6 +701,60 @@ bool dvr_space_allows_start(void) {
     return g_setting.record.rolling || !sdcard_is_full();
 }
 
+#if defined(HDZGOGGLE2)
+// Manual recording on an analog source: a recording that begins before the
+// decoder has locked (and before the NTSC->PAL switch settled) stays unusable
+// for the whole clip. The press is therefore held until the decoder is locked
+// (state 2), then started once -- one file, no restart. A signal that never
+// locks still records after DVR_ANALOG_LOCK_WAIT_S.
+#define DVR_ANALOG_LOCK_WAIT_S 10
+static bool analog_start_wait = false;
+static bool analog_start_bypass = false;
+static time_t analog_start_wait_since = 0;
+
+static bool analog_source_active(void) {
+    return g_source_info.source == SOURCE_AV_IN || g_source_info.source == SOURCE_AV_MODULE;
+}
+
+static bool analog_unlocked(void) {
+    int const state = (g_source_info.source == SOURCE_AV_IN) ? g_source_info.av_in_status
+                                                             : g_source_info.av_bay_status;
+    return state != 2;
+}
+#endif
+
+bool dvr_analog_start_waiting(void) {
+#if defined(HDZGOGGLE2)
+    return analog_start_wait;
+#else
+    return false;
+#endif
+}
+
+void dvr_analog_wait_tick(void) {
+#if defined(HDZGOGGLE2)
+    if (!analog_start_wait)
+        return;
+
+    if (!analog_source_active() || g_app_state != APP_STATE_VIDEO || !g_sdcard_enable ||
+        !g_setting.record.mode_manual || dvr_is_recording) {
+        analog_start_wait = false;
+        LOGI("dvr: analog lock wait cancelled");
+        return;
+    }
+
+    bool const locked = !analog_unlocked();
+    bool const timed_out = difftime(time(NULL), analog_start_wait_since) >= DVR_ANALOG_LOCK_WAIT_S;
+    if (locked || timed_out) {
+        LOGI("dvr: starting the manual recording (locked=%d, timed_out=%d)", locked, timed_out);
+        analog_start_wait = false;
+        analog_start_bypass = true;
+        dvr_cmd(DVR_START);
+        analog_start_bypass = false;
+    }
+#endif
+}
+
 void dvr_cmd(osd_dvr_cmd_t cmd) {
     LOGI("dvr_cmd: sdcard=%d, recording=%d, cmd=%d", g_sdcard_enable, dvr_is_recording, cmd);
 
@@ -716,6 +771,29 @@ void dvr_cmd(osd_dvr_cmd_t cmd) {
         start_rec = true;
         break;
     }
+
+#if defined(HDZGOGGLE2)
+    if (g_setting.record.mode_manual && g_sdcard_enable && !analog_start_bypass) {
+        if (analog_start_wait) {
+            // Already waiting for the lock: a second press cancels, anything else keeps waiting.
+            if (cmd == DVR_TOGGLE || cmd == DVR_STOP) {
+                analog_start_wait = false;
+                LOGI("dvr: analog lock wait cancelled by the user");
+            }
+            return;
+        }
+        // Once the video standard has been confirmed this session (the decoder
+        // locked at least once) the recording is configured correctly even if
+        // the signal is gone at this instant, so it starts right away.
+        if (start_rec && !dvr_is_recording && analog_source_active() && analog_unlocked() &&
+            !g_hw_stat.analog_format_detected && g_app_state == APP_STATE_VIDEO) {
+            analog_start_wait = true;
+            analog_start_wait_since = time(NULL);
+            LOGI("dvr: manual recording waits for the analog lock");
+            return;
+        }
+    }
+#endif
 
     if (!g_sdcard_enable) {
         record_pending = start_rec;
