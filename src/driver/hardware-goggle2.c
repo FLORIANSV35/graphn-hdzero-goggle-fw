@@ -6,9 +6,11 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <log/log.h>
+#include <minIni.h>
 
 #include "../core/app_state.h"
 #include "../core/common.hh"
@@ -521,6 +523,7 @@ void hw_stat_init() {
     g_hw_stat.is_av_in = 1;
     g_hw_stat.av_pal[0] = g_hw_stat.av_pal[1] = g_hw_stat.av_pal_w = 0;
     g_hw_stat.av_valid[0] = g_hw_stat.av_valid[1] = 0;
+    g_hw_stat.analog_format_detected = 0;
 
     g_hw_stat.hdmiin_valid = 0;
     g_hw_stat.hdmiin_vtmg = HDMIIN_VTMG_1080P50;
@@ -820,8 +823,19 @@ void AV_Mode_Switch(int is_pal) {
     }
 }
 
+#define AV_SETTLE_MS 12000 // after entering analog in PAL: no PAL->NTSC switch yet
+
+static int64_t av_entry_ms = 0; // set by Source_AV
+
+static int64_t now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 void Source_AV(bool is_av_in) {
     pthread_mutex_lock(&hardware_mutex);
+    av_entry_ms = now_ms();
     screen.display(0);
     I2C_Write(ADDR_FPGA, 0x8C, 0x00);
 
@@ -834,6 +848,9 @@ void Source_AV(bool is_av_in) {
 
     AV_Mode_Switch_fpga(g_setting.source.analog_format);
     g_hw_stat.av_pal_w = g_setting.source.analog_format;
+    // Entered in the last format used: the DVR frame rate (dvr_update_record_conf
+    // keys off av_pal[]) has to follow it, not stay at the NTSC power-on value.
+    g_hw_stat.av_pal[is_av_in] = g_setting.source.analog_format;
 
     vclk_phase_set(VIDEO_SOURCE_AV_IN, 0);
     pclk_phase_set(VIDEO_SOURCE_AV_IN);
@@ -897,7 +914,31 @@ int AV_in_detect() // return = 1: vtmg to V536 changed
             det_cnt++;
         }
 
-        if (det && det_cnt == AV_DET_SWITCH_CNT) {
+        static bool held_logged = false;
+        bool const dvr_busy = dvr_is_busy(); // recording, or the clip is still being closed
+        if (!dvr_busy)
+            held_logged = false;
+
+        bool const switch_due = det && det_cnt == AV_DET_SWITCH_CNT;
+        // Entered in PAL (remembered): the decoder keeps reading "60 Hz" for the
+        // first seconds, until it has found the sync, and that used to flip the
+        // standard to NTSC and straight back (two display retimings in a row).
+        // Entered in NTSC that reading is the expected one, so only PAL waits.
+        bool const settling = g_hw_stat.av_pal_w && (now_ms() - av_entry_ms) < AV_SETTLE_MS;
+
+        if (switch_due && (dvr_busy || settling)) {
+            // The standard may not change while a recording is running: the
+            // encoder, the display timing and the FPGA were set for it when the
+            // recording began, and a live switch would corrupt the clip. It also
+            // may not change while the record process is still closing the clip
+            // (retiming the display then hung the recorder). The switch is held
+            // back until a few seconds after the recording stopped.
+            if (!held_logged) {
+                held_logged = true;
+                LOGI("AV_in_detect -- standard change held (%s, av_pal = %d)",
+                     dvr_busy ? "recording" : "just entered", g_hw_stat.av_pal_w);
+            }
+        } else if (switch_due) {
             g_hw_stat.av_pal_w = g_hw_stat.av_pal_w ? 0 : 1;
             // Track the new standard for consumers like dvr_update_vi_conf
             // (records at 50 vs 60 fps based on this).
@@ -941,6 +982,17 @@ int AV_in_detect() // return = 1: vtmg to V536 changed
                         det2_cnt = 0;
                         g_hw_stat.av_valid[g_hw_stat.is_av_in] = 2;
                         // ret = 1;
+
+                        // The decoder locked on the standard it is set to: that
+                        // standard is now confirmed for this session, and is
+                        // remembered (also across reboots) as the one to start
+                        // the analog source in next time.
+                        g_hw_stat.analog_format_detected = 1;
+                        if (g_setting.source.analog_format != g_hw_stat.av_pal_w) {
+                            g_setting.source.analog_format = g_hw_stat.av_pal_w;
+                            ini_putl("source", "analog_format", g_setting.source.analog_format, SETTING_INI);
+                            LOGI("analog format remembered: %s", g_hw_stat.av_pal_w ? "PAL" : "NTSC");
+                        }
                     }
                 } else
                     det2_cnt = 0;

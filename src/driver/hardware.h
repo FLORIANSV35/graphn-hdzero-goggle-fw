@@ -68,6 +68,10 @@ typedef struct {
     int av_pal_w;
     int av_valid[2];   // 0=AV in; 1=RF Analog
     int av_reinit_req; // G1 auto NTSC/PAL: full re-entry requested (see thread_peripheral)
+    // G2: the analog decoder has locked at least once since boot, i.e. the video
+    // standard (NTSC/PAL) is confirmed for this session. A manual recording only
+    // has to wait for the lock while this is still 0.
+    int analog_format_detected;
 
     // hdmi in
     int hdmiin_valid;

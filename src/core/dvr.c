@@ -30,6 +30,27 @@ bool record_pending = false;
 
 static time_t dvr_recording_start = 0;
 static pthread_mutex_t dvr_mutex;
+
+// The record process needs a moment to close the clip after a stop request. The
+// video timing must not change under it during that time: a display retiming
+// right at the stop (the held NTSC/PAL switch, released the instant the flag
+// below went false) hung the recorder, and no further recording could start.
+#define DVR_STOP_SETTLE_MS 4000
+static int64_t dvr_last_stop_ms = 0;
+
+static int64_t dvr_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void dvr_stop_mark(void) {
+    dvr_last_stop_ms = dvr_now_ms();
+}
+
+bool dvr_is_busy(void) {
+    return dvr_is_recording || (dvr_last_stop_ms != 0 && dvr_now_ms() - dvr_last_stop_ms < DVR_STOP_SETTLE_MS);
+}
 static void dvr_video_log_stop(void);
 static bool live_audio_line_out_enabled = false;
 static bool live_audio_muted_for_dvr = false;
@@ -91,10 +112,12 @@ void dvr_update_status() {
             fclose(fp);
         }
         if (ret != 1) {
+            dvr_stop_mark();
             dvr_is_recording = false;
             system_script(REC_STOP);
             record_pending = false;
             sleep(2);                         // wait for record process
+            dvr_stop_mark();
             dvr_video_log_stop();
         }
     }
@@ -736,10 +759,12 @@ void dvr_cmd(osd_dvr_cmd_t cmd) {
         }
     } else {
         if (dvr_is_recording) {
+            dvr_stop_mark();
             dvr_is_recording = false;
             dvr_dbg_log("stop_request cmd=%d", cmd);
             system_script(REC_STOP);
             sleep(2); // wait for record process
+            dvr_stop_mark();
             dvr_video_log_stop();
         }
     }
