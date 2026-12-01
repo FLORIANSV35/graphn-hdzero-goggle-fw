@@ -62,6 +62,21 @@ function seed_adjtime()
 	fi
 }
 
+# This firmware has no SSH server. Remove what an earlier one left on the rootfs
+# overlay: links into the app partition's server, and the host key it generated.
+function remove_ssh()
+{
+	for link in /bin/dropbear /bin/dropbearkey /bin/scp /bin/ssh; do
+		if [ -L $link ] && [ "$(readlink $link)" = "/mnt/app/services/dropbear/dropbearmulti" ]; then
+			rm -f $link
+		fi
+	done
+	if [ -f /etc/dropbear/dropbear_rsa_host_key ]; then
+		rm -f /etc/dropbear/dropbear_rsa_host_key
+		rmdir /etc/dropbear 2>/dev/null
+	fi
+}
+
 function beep()
 {
 	echo "131">/sys/class/gpio/export
@@ -137,6 +152,8 @@ if [ $PLATFORM == "HDZGOGGLE" ]; then
 elif [ $PLATFORM == "HDZGOGGLE2" ]; then
 	/mnt/app/script/system_daemon.sh &
 fi
+
+remove_ssh
 
 #external services
 if [ ! -z $(ls -1 /mnt/extsd/hdzgoggle-services-* 2> /dev/null) ]; then

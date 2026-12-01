@@ -180,7 +180,7 @@ What the share does to the goggle:
 
 - It saves power while it runs: the receivers and the DVR are switched off, the screen is dimmed and the
   fans go to their minimum (back to normal speed while a conversion runs).
-- It is independent of **WiFi Module**: that page (live view over RTSP, SSH) keeps its own settings, and a
+- It is independent of **WiFi Module**: that page (live view over RTSP) keeps its own settings, and a
   share never changes them. When the share ends, the WiFi goes back to the state the module had before.
 
 #### The portal
@@ -251,7 +251,7 @@ The **Reset all settings** row of the Firmware page is now the **Settings** row.
   the check fails.
 
 The profile is a plain copy of the settings, **WiFi included**: the network names and passwords, and the
-SSH password, are readable in clear text in that file on the SD card, and recalling it on another goggle
+root password, are readable in clear text in that file on the SD card, and recalling it on another goggle
 copies them there too. It is a text file, so it can also be edited or kept on a computer.
 
 ### Firmware update page

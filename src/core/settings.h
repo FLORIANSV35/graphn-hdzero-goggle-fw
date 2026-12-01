@@ -292,7 +292,6 @@ typedef struct {
     char dns[WIFI_NETWORK_MAX];
     uint8_t rf_channel;
     char root_pw[WIFI_PASSWD_MAX];
-    bool ssh;
 } wifi_t;
 
 typedef struct {

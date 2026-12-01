@@ -277,7 +277,6 @@ const setting_t g_setting_defaults = {
         .dns = "192.168.2.1",
         .rf_channel = 11,
         .root_pw = "divimath",
-        .ssh = false,
     },
     .storage = {
         .logging = false,
@@ -692,7 +691,6 @@ void settings_load(void) {
     ini_gets("wifi", "dns", g_setting_defaults.wifi.dns, g_setting.wifi.dns, WIFI_NETWORK_MAX, SETTING_INI);
     g_setting.wifi.rf_channel = ini_getl("wifi", "rf_channel", g_setting_defaults.wifi.rf_channel, SETTING_INI);
     ini_gets("wifi", "root_pw", g_setting_defaults.wifi.root_pw, g_setting.wifi.root_pw, sizeof(g_setting.wifi.root_pw), SETTING_INI);
-    g_setting.wifi.ssh = settings_get_bool("wifi", "ssh", g_setting_defaults.wifi.ssh);
 
     //  no dial under video mode
     g_setting.ease.no_dial = fs_file_exists(NO_DIAL_FILE);
