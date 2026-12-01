@@ -15,6 +15,8 @@ extern "C" {
 #include <mpi_aenc.h>
 #include <pthread.h>
 
+#include "audio_fadein.h"
+
 #define ADTS_HEADER__LEN 7
 
 typedef struct WaveHeader{
@@ -77,6 +79,12 @@ typedef struct
     void*       contextOfOnFrame;
 
     int64_t     startTimestamp;
+
+    // PCM goes through pcmProc (not bound AI -> AENC) so the start of the clip
+    // can be faded in. False keeps the plain bound path.
+    bool        pcmViaApp;
+    pthread_t   pcmThreadId;
+    AudioFadeIn_t fade;
 } Ai2Aenc_t;
 
 Ai2Aenc_t* ai2aenc_initSys(CB_onAencFrame cbOnFrame, void* context);

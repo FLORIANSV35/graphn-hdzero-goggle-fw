@@ -160,6 +160,45 @@ static ERRORTYPE ai2aenc_createAiChn(Ai2Aenc_t* aa, AiParams_t* aiParam)
     return SUCCESS;
 }
 
+// Moves the captured PCM to the encoder, with the start of the clip faded in
+// (and the input offset removed) so it does not begin with a pop.
+static void *ai2aenc_pcmProc(void *pThreadData)
+{
+    Ai2Aenc_t *aa = (Ai2Aenc_t *)pThreadData;
+    AUDIO_FRAME_S frame;
+    unsigned sendErrors = 0;
+    int const bytesPerFrame = 2 * (aa->fade.channels);
+
+    LOGD("pcm thread: dev[%d] chn[%d] ae[%d]", aa->aiDev, aa->aiChn, aa->aeChn);
+
+    while (!aa->bExit)
+    {
+        memset(&frame, 0, sizeof(frame));
+        if (SUCCESS != AW_MPI_AI_GetFrame(aa->aiDev, aa->aiChn, &frame, NULL, 100))
+        {
+            usleep(1000);
+            continue;
+        }
+
+        if (frame.mpAddr != NULL && frame.mLen > 0)
+        {
+            audio_fadein_process(&aa->fade, (int16_t *)frame.mpAddr, frame.mLen / bytesPerFrame);
+        }
+
+        ERRORTYPE ret = AW_MPI_AENC_SendFrame(aa->aeChn, &frame, NULL);
+        if (ret != SUCCESS && sendErrors++ < 5)
+        {
+            LOGE("send pcm to aenc failed: 0x%x", ret);
+        }
+
+        AW_MPI_AI_ReleaseFrame(aa->aiDev, aa->aiChn, &frame, NULL);
+    }
+
+    LOGD("pcm thread exit");
+
+    return NULL;
+}
+
 static void *ai2aenc_frameProc(void *pThreadData)
 {
     AUDIO_STREAM_S stream;
@@ -242,7 +281,11 @@ ERRORTYPE ai2aenc_prepare(Ai2Aenc_t* aa, AiParams_t* aiParams, AencParams_t* aeP
         return ret;
     }
 
-    if (aa->aiChn >= 0)
+    // 16-bit PCM is read here and faded in before it reaches the encoder; any
+    // other sample size keeps the bound AI -> AENC path untouched.
+    aa->pcmViaApp = (aa->aiAttr.enBitwidth == AUDIO_BIT_WIDTH_16);
+
+    if (aa->aiChn >= 0 && !aa->pcmViaApp)
     {
         LOGD("bind ai & aenc");
         MPP_CHN_S AiChn = {MOD_ID_AI, aa->aiDev, aa->aiChn};
@@ -276,6 +319,11 @@ ERRORTYPE ai2aenc_start(Ai2Aenc_t* aa)
         }
 
         aa->bExit = false;
+        if (aa->pcmViaApp)
+        {
+            audio_fadein_init(&aa->fade, (int)aa->aiAttr.enSamplerate, (int)aa->aiAttr.u32ChnCnt);
+            pthread_create(&aa->pcmThreadId, NULL, ai2aenc_pcmProc, aa);
+        }
         pthread_create(&aa->threadId, NULL, ai2aenc_frameProc, aa);
         LOGD("aenc pthread: dev[%d] chn[%d] aeChn[%d]", aa->aiDev, aa->aiChn, aa->aeChn);
     }
@@ -288,6 +336,10 @@ ERRORTYPE ai2aenc_stop(Ai2Aenc_t* aa, bool disableDev)
     LOGD("stop");
 
     aa->bExit = true;
+    if( aa->pcmThreadId > 0 ) {
+        pthread_join(aa->pcmThreadId, NULL);
+        aa->pcmThreadId = 0;
+    }
     if( aa->threadId > 0 ) {
         pthread_join(aa->threadId, NULL);
         aa->threadId = 0;
