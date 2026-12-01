@@ -52,6 +52,24 @@ static void dvr_stop_mark(void) {
 bool dvr_is_busy(void) {
     return dvr_is_recording || (dvr_last_stop_ms != 0 && dvr_now_ms() - dvr_last_stop_ms < DVR_STOP_SETTLE_MS);
 }
+
+// Time at which a Manual-mode stop, delayed by the DVR stop delay, takes effect
+// (0 = none pending).
+static int64_t dvr_stop_due_ms = 0;
+
+void dvr_stop_delay_tick(void) {
+    if (dvr_stop_due_ms == 0)
+        return;
+    if (!dvr_is_recording) { // it ended on its own meanwhile
+        dvr_stop_due_ms = 0;
+        return;
+    }
+    if (dvr_now_ms() >= dvr_stop_due_ms) {
+        dvr_stop_due_ms = 0;
+        LOGI("dvr: stop delay elapsed, stopping");
+        dvr_cmd(DVR_STOP);
+    }
+}
 static void dvr_video_log_stop(void);
 static bool live_audio_line_out_enabled = false;
 static bool live_audio_muted_for_dvr = false;
@@ -379,6 +397,23 @@ void dvr_update_vi_conf(video_resolution_t fmt) {
 
 void dvr_toggle() {
     dvr_cmd(DVR_TOGGLE);
+}
+
+// A start/stop that comes from the ELRS backpack. A stop waits for the DVR stop
+// delay like the one pressed on the goggles; a start during that wait cancels it.
+void dvr_cmd_remote(osd_dvr_cmd_t cmd) {
+    if (cmd == DVR_STOP && dvr_is_recording && g_setting.record.stop_delay_seconds > 0) {
+        if (dvr_stop_due_ms == 0) {
+            dvr_stop_due_ms = dvr_now_ms() + (int64_t)g_setting.record.stop_delay_seconds * 1000;
+            LOGI("dvr: backpack stop in %d s (DVR stop delay)", g_setting.record.stop_delay_seconds);
+        }
+        return;
+    }
+    if (cmd == DVR_START && dvr_stop_due_ms != 0) {
+        dvr_stop_due_ms = 0;
+        LOGI("dvr: pending stop cancelled by a backpack start");
+    }
+    dvr_cmd(cmd);
 }
 
 void dvr_star() {
@@ -794,6 +829,25 @@ void dvr_cmd(osd_dvr_cmd_t cmd) {
         }
     }
 #endif
+
+    // The DVR stop delay also applies to a stop pressed in Manual mode: the
+    // recording runs on for that many seconds (dvr_stop_delay_tick ends it). A
+    // second press during the delay cancels that stop and the recording goes on;
+    // any explicit stop (signal loss, source change, sleep...) is immediate and
+    // drops a pending one.
+    if (cmd == DVR_STOP)
+        dvr_stop_due_ms = 0;
+    if (cmd == DVR_TOGGLE && dvr_is_recording && g_setting.record.mode_manual) {
+        if (dvr_stop_due_ms != 0) {
+            dvr_stop_due_ms = 0;
+            LOGI("dvr: pending stop cancelled by a second press, recording goes on");
+            return;
+        } else if (g_setting.record.stop_delay_seconds > 0) {
+            dvr_stop_due_ms = dvr_now_ms() + (int64_t)g_setting.record.stop_delay_seconds * 1000;
+            LOGI("dvr: stop in %d s (DVR stop delay)", g_setting.record.stop_delay_seconds);
+            return;
+        }
+    }
 
     if (!g_sdcard_enable) {
         record_pending = start_rec;

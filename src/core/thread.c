@@ -165,6 +165,7 @@ static void check_source_signal(int vtmg_change) {
     // Releases a manual analog recording that dvr_cmd held for the decoder lock.
     dvr_analog_wait_tick();
 #endif
+    dvr_stop_delay_tick();
 
     // exit if no SD card or not in video mode
     if (g_setting.record.mode_manual || (!g_sdcard_enable) || (g_app_state != APP_STATE_VIDEO))

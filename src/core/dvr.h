@@ -33,6 +33,10 @@ bool dvr_live_audio_is_enabled(void);
 // longer a reason to refuse the start.
 bool dvr_space_allows_start(void);
 void dvr_cmd(osd_dvr_cmd_t cmd);
+// Start/stop requested by the ELRS backpack: a stop honours the DVR stop delay.
+void dvr_cmd_remote(osd_dvr_cmd_t cmd);
+// Ends a recording whose stop was delayed by the DVR stop delay.
+void dvr_stop_delay_tick(void);
 // True while recording and for a few seconds after a stop, while the record
 // process is still closing the clip: the video timing must not change then.
 bool dvr_is_busy(void);

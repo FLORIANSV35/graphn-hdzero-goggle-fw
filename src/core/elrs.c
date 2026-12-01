@@ -422,7 +422,7 @@ void esp32_handler_timeout() {
         msp_parser_reset("idle timeout");
     if (record_time != 0 && record_time <= time(NULL)) {
         record_time = 0;
-        dvr_cmd(record_state);
+        dvr_cmd_remote(record_state);
     }
 }
 
@@ -547,7 +547,7 @@ void msp_process_packet() {
                 uint32_t delay = packet.payload[1] | (uint32_t)packet.payload[2] << 8;
                 if (delay == 0) {
                     record_time = 0;
-                    dvr_cmd(record_state);
+                    dvr_cmd_remote(record_state);
                 }
                 else {
                     switch (record_state) {
