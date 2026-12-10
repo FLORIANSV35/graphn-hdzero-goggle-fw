@@ -28,7 +28,7 @@
  */
 #define RTC_LOG_FORMAT       "%04u-%02u-%02uT%02u_%02u_%02u"
 #define RTC_OSD_FORMAT_DATE  "%04u/%02u/%02u"
-#define RTC_OSD_FORMAT_TIME  "%02u:%02u:%02u"
+#define RTC_OSD_FORMAT_TIME  "%02u:%02u"
 #define LEAPS_THRU_END_OF(y) ((y) / 4 - (y) / 100 + (y) / 400)
 
 static const unsigned char RTC_DAYS_PER_MONTH[] = {
@@ -334,8 +334,7 @@ int rtc_get_clock_osd_str(char *date, int dsize,
 
     written += snprintf(time, tsize, RTC_OSD_FORMAT_TIME,
                         hour,
-                        rd.min,
-                        rd.sec);
+                        rd.min);
 
     return written;
 }

@@ -61,7 +61,7 @@ static fc_variant_t g_fc_variant_type = FC_VARIANT_UNKNOWN;
 
 static uint16_t osd_buf_shadow[HD_VMAX][HD_HMAX];
 static char clock_date[32] = {"2023/08/10"},
-            clock_time[32] = {"12:00:00"},
+            clock_time[32] = {"12:00"},
             clock_format[8] = {"PM"};
 static int clock_format_offsets[OSD_RESOURCE_TOTAL];
 
@@ -673,6 +673,17 @@ static void osd_object_create_img(uint8_t fhd, lv_obj_t **obj, const char *img, 
     osd_object_set_pos(fhd, *obj, pos);
 }
 
+// Where AM/PM goes, to the right of the time. clock_format_offsets were measured
+// with seconds shown: take off the width of ":00" in the font in use. The offset
+// is in 720p units, which osd_object_set_pos() scales by 1.5 for 1080p.
+static int clock_format_offset(uint8_t fhd, lv_obj_t *time_label) {
+    const lv_font_t *font = lv_obj_get_style_text_font(time_label, LV_PART_MAIN);
+    int seconds_width = lv_txt_get_width(":00", 3, font, 0, LV_TEXT_FLAG_NONE);
+    if (fhd)
+        seconds_width = seconds_width * 2 / 3;
+    return clock_format_offsets[fhd] - seconds_width;
+}
+
 static void osd_object_create_label(uint8_t fhd, lv_obj_t **obj, char *text, setting_osd_goggle_element_positions_t *pos, lv_obj_t *so) {
     *obj = lv_label_create(so);
     lv_label_set_text(*obj, text);
@@ -1132,8 +1143,9 @@ static void embedded_osd_init(uint8_t fhd) {
 
     // Bind Clock Format Offset to Time
     setting_osd_goggle_element_positions_t position = g_setting.osd.element[OSD_GOGGLE_CLOCK_TIME].position;
-    position.mode_4_3.x += clock_format_offsets[is_fhd];
-    position.mode_16_9.x += clock_format_offsets[is_fhd];
+    int const format_offset = clock_format_offset(fhd, g_osd_hdzero.clock[fhd][OSD_CLOCK_TIME]);
+    position.mode_4_3.x += format_offset;
+    position.mode_16_9.x += format_offset;
     osd_object_create_label(fhd, &g_osd_hdzero.clock[fhd][OSD_CLOCK_FORMAT], clock_format, &position, so);
     lv_obj_set_style_bg_color(g_osd_hdzero.clock[fhd][OSD_CLOCK_FORMAT], lv_color_hex(0x010101), LV_PART_MAIN);
 
@@ -1192,8 +1204,9 @@ void osd_update_element_positions() {
     osd_object_set_pos(is_fhd, g_osd_hdzero.clock[is_fhd][OSD_CLOCK_DATE], &g_setting.osd.element[OSD_GOGGLE_CLOCK_DATE].position);
     osd_object_set_pos(is_fhd, g_osd_hdzero.clock[is_fhd][OSD_CLOCK_TIME], &g_setting.osd.element[OSD_GOGGLE_CLOCK_TIME].position);
     setting_osd_goggle_element_positions_t position = g_setting.osd.element[OSD_GOGGLE_CLOCK_TIME].position;
-    position.mode_4_3.x += clock_format_offsets[is_fhd];
-    position.mode_16_9.x += clock_format_offsets[is_fhd];
+    int const format_offset = clock_format_offset(is_fhd, g_osd_hdzero.clock[is_fhd][OSD_CLOCK_TIME]);
+    position.mode_4_3.x += format_offset;
+    position.mode_16_9.x += format_offset;
     osd_object_set_pos(is_fhd, g_osd_hdzero.clock[is_fhd][OSD_CLOCK_FORMAT], &position);
 
     osd_object_set_pos(is_fhd, g_osd_hdzero.channel[is_fhd], &g_setting.osd.element[OSD_GOGGLE_CHANNEL].position);
