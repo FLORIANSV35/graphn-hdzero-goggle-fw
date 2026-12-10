@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <sys/types.h>
 #include <unistd.h>
 #include <utime.h>
@@ -392,6 +393,7 @@ typedef struct {
     char name[128]; // original filename, no directory component
     bool favorite;
     time_t mtime;
+    long size_mb;
 } pb_scan_entry_t;
 
 static int pb_scan_compare(const void *a, const void *b) {
@@ -426,8 +428,11 @@ static int pb_scan_dir(const char *dir, bool favorite, pb_scan_entry_t *out, int
         char fname[512];
         snprintf(fname, sizeof(fname), "%s%s", dir, in_file->d_name);
 
-        long size = fs_filesize(fname);
-        size >>= 20; // in MB
+        // One stat() per clip for both size and date (they were two before).
+        struct stat st;
+        if (stat(fname, &st) != 0)
+            continue;
+        long size = (long)(st.st_size >> 20); // in MB
         if (size < 5) {
             // skip small files
             continue;
@@ -435,7 +440,8 @@ static int pb_scan_dir(const char *dir, bool favorite, pb_scan_entry_t *out, int
 
         snprintf(out[out_count].name, sizeof(out[out_count].name), "%s", in_file->d_name);
         out[out_count].favorite = favorite;
-        out[out_count].mtime = fs_mtime(fname);
+        out[out_count].mtime = st.st_mtime;
+        out[out_count].size_mb = size;
         out_count++;
     }
     closedir(fd);
@@ -526,17 +532,13 @@ static int walk_sdcard() {
 
         snprintf(fname, sizeof(fname), "%s%s", entry->favorite ? favdir : MEDIA_FILES_DIR, entry->name);
         pnode->star = dvr_has_stars(fname);
-        pnode->size = fs_filesize(fname) >> 20;
-
-        LOGI("%d: %s-%dMB%s", media_db.count, pnode->filename, pnode->size, entry->favorite ? " (favorite)" : "");
+        pnode->size = (int)entry->size_mb;
 
         media_db.count++;
     }
 
-    // copy all thumbnail files (both folders) to /tmp
-    snprintf(fname, sizeof(fname), "cp %s*." REC_packJPG " %s 2>/dev/null; cp %s*." REC_packJPG " %s 2>/dev/null",
-             MEDIA_FILES_DIR, TMP_DIR, favdir, TMP_DIR);
-    system_exec(fname);
+    // The thumbnails are no longer all copied to /tmp here: pb_thumb_ensure()
+    // copies the ones of the page on screen when they are first needed.
 
     build_day_list();
     update_day_list_ui();
@@ -629,6 +631,54 @@ static void update_day_cursor(void) {
     lv_obj_set_pos(day_cursor, UI_PLAYBACK_DAYS_X, UI_PLAYBACK_DAYS_Y + idx * UI_PLAYBACK_DAYS_ROW_H + 2);
 }
 
+// Copies a clip's thumbnail from the card to /tmp (where LVGL reads it) the
+// first time it is needed. Opening the page used to copy every thumbnail of the
+// card up front through a shell `cp`, which took seconds on a card with many
+// clips; only the few shown on screen are copied now.
+static void pb_thumb_ensure(const media_file_node_t *pnode) {
+    char dst[300];
+    snprintf(dst, sizeof(dst), "%s/%s." REC_packJPG, TMP_DIR, pnode->label);
+
+    char dir[300];
+    node_dir(pnode, dir, sizeof(dir));
+    char src[512];
+    snprintf(src, sizeof(src), "%s%s." REC_packJPG, dir, pnode->label);
+
+    // The copy keeps the date of the original, so a different thumbnail under
+    // the same name (card formatted, clip counter restarted) is copied again.
+    struct stat st_src, st_dst;
+    if (stat(src, &st_src) != 0)
+        return;
+    if (stat(dst, &st_dst) == 0 && st_dst.st_mtime == st_src.st_mtime)
+        return;
+
+    FILE *in = fopen(src, "rb");
+    if (!in)
+        return;
+    FILE *out = fopen(dst, "wb");
+    if (!out) {
+        fclose(in);
+        return;
+    }
+    char buf[4096];
+    size_t n;
+    bool ok = true;
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (fwrite(buf, 1, n, out) != n) {
+            ok = false;
+            break;
+        }
+    }
+    fclose(in);
+    fclose(out);
+    if (!ok) {
+        unlink(dst);
+        return;
+    }
+    struct utimbuf times = {.actime = st_src.st_atime, .modtime = st_src.st_mtime};
+    utime(dst, &times);
+}
+
 static void update_page() {
     uint32_t const page_num = (uint32_t)floor((double)media_db.cur_sel / ITEMS_LAYOUT_CNT);
     uint32_t const end_pos = media_db.count - page_num * ITEMS_LAYOUT_CNT;
@@ -655,6 +705,8 @@ static void update_page() {
             // Favourites no longer carry a visible hot_ prefix in the label
             // (they live in their own folder instead), so reuse the star
             // icon to keep them distinguishable in the grid.
+            if (pb_ui[i].state != ITEM_STATE_INVISIBLE)
+                pb_thumb_ensure(pnode);
             show_pb_item(i, pnode->label, pnode->star || pnode->favorite, strcasecmp(pnode->ext, REC_packMP4) == 0);
         } else {
             pb_ui[i].state = ITEM_STATE_INVISIBLE;
@@ -1139,9 +1191,18 @@ static void page_playback_exit() {
     update_page();
 }
 
+static long pb_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
+}
+
 static void page_playback_enter() {
+    const long t0 = pb_now_ms();
     const int ret = walk_sdcard();
+    const long t1 = pb_now_ms();
     update_page();
+    LOGI("playback: %d clips scanned in %ld ms, first page drawn in %ld ms", ret, t1 - t0, pb_now_ms() - t1);
 
     if (ret == 0) {
         // no files found, back out

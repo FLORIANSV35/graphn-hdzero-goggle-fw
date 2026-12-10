@@ -248,6 +248,14 @@ sensor and slows down below 38 °C. It is independent of the side fans: **Auto C
 their temperature, Off lets you set them with the **Side Fans** slider. The BoxPro keeps its single fan
 under **Auto Control**.
 
+### Playback
+
+- The clip list opens faster: it reads each clip once and no longer copies every thumbnail of the card up front
+  (only the ones on screen are copied, when first needed).
+- Fast-forward / rewind steps are queued and done by the player thread, so turning the dial quickly lands on
+  the final position with a single seek instead of one per step.
+- The playback timings (list, open, exit) are written to the app log (`playback:` and `mplayer:` lines).
+
 ### SD package
 
 Optional files that are not bundled in the firmware, to keep the app partition small. Copy the contents of

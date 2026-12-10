@@ -67,6 +67,8 @@ typedef struct
     pthread_mutex_t mutex;
 
     int playingTime; // ms
+    int seekReq;       // pending seek target in ms, -1 when none
+    bool userPlaying;  // the user wants it playing (a seek resumes playback)
     bool retimed;    // true while the panel refresh is switched to match this clip
 } PlayContext_t;
 
@@ -145,37 +147,57 @@ static void play_onDemuxEof(void *context) {
     adec2ao_setAdecEof(playCtx->aa);
 }
 
+// The media thread runs a pending seek and refreshes the clock. Seeks are only
+// requested by media_control(): the dial can send many steps in a row, and
+// running each one (pause, seek, start) from the key handler made the UI crawl.
+// A step that arrives before the previous one ran just replaces its target, so a
+// fast spin costs one seek to the final position.
+#define MEDIA_TICK_US      20000
+#define MEDIA_NOTIFY_TICKS 5 // notify the UI every 100 ms
+
 void *thread_media(void *params) {
     media_info_t info;
     media_t *media = (media_t *)params;
     PlayContext_t *playCtx = (PlayContext_t *)media->context;
     notify_cb_t notify = media->notify;
+    int tick = 0;
     for (;;) {
         if (!media)
             break;
-        // if(media->is_media_thread_exit)
-        //     LOGI("is_media_thread_exit = 1");
 
-        if (media->is_media_thread_exit)
+        if (__atomic_load_n(&media->is_media_thread_exit, __ATOMIC_ACQUIRE))
             break;
 
         pthread_mutex_lock(&playCtx->mutex);
-        play_moveStatus(playCtx);
-        if (!vdec2vo_isEOF(playCtx->vv)) {
-            vdec2vo_currentMediaTime(playCtx->vv, &playCtx->playingTime);
-        } else {
-            playCtx->playingTime = -2;
+        if (playCtx->seekReq >= 0) {
+            int target = playCtx->seekReq;
+            playCtx->seekReq = -1;
+            play_pause(playCtx);
+            play_seekto(playCtx, target);
+            if (playCtx->userPlaying) {
+                play_start(playCtx);
+            }
         }
         pthread_mutex_unlock(&playCtx->mutex);
 
-        // if(media->is_media_thread_exit)
-        //     LOGI("is_media_thread_exit = 2");
+        if (++tick >= MEDIA_NOTIFY_TICKS) {
+            tick = 0;
 
-        info.playing_time = playCtx->playingTime;
-        info.duration = playCtx->dmx->msDuration;
-        if (!media->is_media_thread_exit)
-            notify(&info);
-        usleep(100000);
+            pthread_mutex_lock(&playCtx->mutex);
+            play_moveStatus(playCtx);
+            if (!vdec2vo_isEOF(playCtx->vv)) {
+                vdec2vo_currentMediaTime(playCtx->vv, &playCtx->playingTime);
+            } else {
+                playCtx->playingTime = -2;
+            }
+            pthread_mutex_unlock(&playCtx->mutex);
+
+            info.playing_time = playCtx->playingTime;
+            info.duration = playCtx->dmx->msDuration;
+            if (!__atomic_load_n(&media->is_media_thread_exit, __ATOMIC_ACQUIRE))
+                notify(&info);
+        }
+        usleep(MEDIA_TICK_US);
     }
     return NULL;
 }
@@ -187,16 +209,20 @@ void media_control(media_t *media, player_cmd_t *cmd) {
 
     switch (cmd->opt) {
     case PLAYER_START:
+        playCtx->userPlaying = true;
         play_start(playCtx);
         break;
     case PLAYER_STOP:
+        playCtx->userPlaying = false;
         play_stop(playCtx);
         break;
     case PLAYER_PAUSE:
+        playCtx->userPlaying = false;
         play_pause(playCtx);
         break;
     case PLAYER_SEEK:
-        play_seekto(playCtx, cmd->params);
+        // Done by the media thread, see thread_media().
+        playCtx->seekReq = (int)cmd->params;
         break;
 
     default:
@@ -219,6 +245,7 @@ media_t *media_instantiate(char *filename, notify_cb_t notify) {
         return NULL;
     media->context = playCtx;
     media->notify = notify;
+    playCtx->seekReq = -1;
 
     pthread_mutex_init(&playCtx->mutex, NULL);
 
@@ -312,7 +339,7 @@ failed:
 
 void media_exit(media_t *media) {
     assert(media);
-    media->is_media_thread_exit = true;
+    __atomic_store_n(&media->is_media_thread_exit, true, __ATOMIC_RELEASE);
     pthread_join(media->pid, NULL);
 
     PlayContext_t *playCtx = (PlayContext_t *)media->context;

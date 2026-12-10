@@ -1,7 +1,9 @@
 #include "ui_player.h"
 
 #include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
+#include <time.h>
 
 #include <log/log.h>
 #include <lvgl/lvgl.h>
@@ -25,6 +27,16 @@ player_cmd_t cmd;
 LV_IMG_DECLARE(img_Play_0);
 LV_IMG_DECLARE(img_Stop_0);
 LV_IMG_DECLARE(img_star);
+
+// After a seek, the position the player reports is stale for a moment.
+#define SEEK_HOLD_MS 500
+static int64_t seek_hold_until_ms = 0;
+
+static int64_t ui_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
 
 static bool stars_positioned_on_timeline = false;
 static size_t stars_count = 0;
@@ -263,6 +275,9 @@ uint8_t mplayer_on_key(uint8_t key) {
 ///////////////////////////////////////////////////////////////////////////////
 //
 static void notify_cb(media_info_t *info) {
+    if (ui_now_ms() < seek_hold_until_ms)
+        return;
+
     // LOGI("%d/%d",info->playing_time,info->duration);
 
     if (!media)
@@ -340,34 +355,34 @@ void media_seek(uint32_t seekto) {
     if (!media)
         return;
 
-    // pause
-    media_pause();
-
-    // seek
+    // Only request it: the media thread does the pause / seek / resume, and
+    // folds a quick series of steps into one seek.
     cmd.opt = PLAYER_SEEK;
     cmd.params = seekto;
     media_control(media, &cmd);
 
-    // start
-    if (controller.is_playing) {
-        media_start();
-    }
-
-    // LOGI("media_seek %d",seekto);
+    // The clock reported by the player lags the seek: keep showing the target
+    // meanwhile, and base the next step on it.
+    seek_hold_until_ms = ui_now_ms() + SEEK_HOLD_MS;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 // interface func
 void mplayer_file(char *fname) {
     LOGI("mplayer %s", fname);
+    int64_t t0 = ui_now_ms();
+    seek_hold_until_ms = 0;
     load_stars(fname);
     init_mplayer();
     media_init(fname);
+    int64_t t1 = ui_now_ms();
     media_start();
     update_mplayer();
+    LOGI("mplayer: open %lld ms, start %lld ms", (long long)(t1 - t0), (long long)(ui_now_ms() - t1));
 }
 
 void mplayer_exit() {
+    int64_t t0 = ui_now_ms();
     pthread_mutex_unlock(&lvgl_mutex);
     if (media) {
         media_exit(media);
@@ -375,4 +390,5 @@ void mplayer_exit() {
     }
     pthread_mutex_lock(&lvgl_mutex);
     free_mplayer();
+    LOGI("mplayer: exit took %lld ms", (long long)(ui_now_ms() - t0));
 }
