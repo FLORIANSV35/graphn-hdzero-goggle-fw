@@ -1,6 +1,9 @@
 #include "page_storage.h"
 
+#include <dirent.h>
+#include <fcntl.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 #include <log/log.h>
@@ -10,6 +13,7 @@
 
 #include "core/app_state.h"
 #include "core/common.hh"
+#include "core/dvr.h"
 #include "core/settings.h"
 #include "lang/language.h"
 #include "record/record_definitions.h"
@@ -28,6 +32,7 @@ extern void (*sdcard_ready_cb)();
 typedef enum {
     ITEM_LOGGING,
     ITEM_LOW_SPACE_ALERT,
+    ITEM_EJECT,
     ITEM_FORMAT,
     ITEM_REPAIR,
     ITEM_CLEAR_DVR,
@@ -62,6 +67,7 @@ typedef struct {
     btn_group_t logging;
     slider_group_t low_space_slider;
     bool low_space_focused;
+    lv_obj_t *eject_sd;
     lv_obj_t *format_sd;
     lv_obj_t *repair_sd;
     lv_obj_t *clear_dvr;
@@ -77,6 +83,7 @@ typedef struct {
     bool disable_controls;
     bool is_sd_repair_active;
     bool is_sd_format_active;
+    bool is_sd_eject_active;
     bool was_sd_repair_invoked;
     bool is_auto_sd_repair_active;
 } page_options_t;
@@ -97,6 +104,7 @@ static void page_storage_disable_controls() {
         lv_obj_clear_flag(pp_storage.p_arr.panel[i], FLAG_SELECTABLE);
     }
     btn_group_enable(&page_storage.logging, !page_storage.disable_controls);
+    lv_obj_add_state(page_storage.eject_sd, STATE_DISABLED);
     lv_obj_add_state(page_storage.format_sd, STATE_DISABLED);
     lv_obj_add_state(page_storage.repair_sd, STATE_DISABLED);
     lv_obj_add_state(page_storage.clear_dvr, STATE_DISABLED);
@@ -110,6 +118,7 @@ static void page_storage_enable_controls() {
         lv_obj_add_flag(pp_storage.p_arr.panel[i], FLAG_SELECTABLE);
     }
     btn_group_enable(&page_storage.logging, !page_storage.disable_controls);
+    lv_obj_clear_state(page_storage.eject_sd, STATE_DISABLED);
     lv_obj_clear_state(page_storage.format_sd, STATE_DISABLED);
     lv_obj_clear_state(page_storage.repair_sd, STATE_DISABLED);
     lv_obj_clear_state(page_storage.clear_dvr, STATE_DISABLED);
@@ -146,6 +155,7 @@ static void page_storage_cancel() {
     page_storage.confirm_repair = 0;
     page_storage.confirm_clear = 0;
     page_storage.confirm_clear_light = 0;
+    lv_label_set_text(page_storage.eject_sd, _lang("Eject SD Card"));
     lv_label_set_text(page_storage.format_sd, _lang("Format SD Card"));
     lv_label_set_text(page_storage.repair_sd, _lang("Repair SD Card"));
     lv_label_set_text(page_storage.clear_dvr, _lang("Clear DVR Folder"));
@@ -250,6 +260,106 @@ static format_codes_t page_storage_format_sd() {
     page_storage.is_sd_format_active = false;
 
     return status;
+}
+
+/**
+ * Lets go of the card's files this process still holds open, which would make
+ * the unmount fail with "busy". rc.sh starts the application with its console
+ * output appended to a file on the card (HDZGOGGLE-console.log) when the card
+ * has an HDZGOGGLE.log: that output goes to /tmp from now on. Any other file
+ * still open on the card is only reported in the log.
+ */
+static void page_storage_release_card_files() {
+    DIR *dir = opendir("/proc/self/fd");
+    if (!dir)
+        return;
+
+    int const dir_fd = dirfd(dir);
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL) {
+        if (entry->d_name[0] < '0' || entry->d_name[0] > '9')
+            continue;
+        int const fd = atoi(entry->d_name);
+        if (fd == dir_fd)
+            continue;
+
+        char link[64];
+        char target[256];
+        snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+        ssize_t const n = readlink(link, target, sizeof(target) - 1);
+        if (n <= 0)
+            continue;
+        target[n] = '\0';
+        if (strncmp(target, REC_diskPATH "/", strlen(REC_diskPATH) + 1) != 0)
+            continue;
+
+        if (fd <= STDERR_FILENO) {
+            int const out = open("/tmp/HDZGOGGLE-console.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+            if (out >= 0) {
+                dup2(out, fd);
+                close(out);
+                LOGI("eject: fd %d (%s) moved to /tmp", fd, target);
+                continue;
+            }
+        }
+        LOGW("eject: fd %d is still open on the card: %s", fd, target);
+    }
+    closedir(dir);
+}
+
+/**
+ * The safe eject routine: stops the DVR, closes what the app keeps open on the
+ * card, then flushes and unmounts it so it can be pulled out without risk.
+ * Returns 0 on success, 1 when the card is busy, -1 when there is no mounted card.
+ */
+static int page_storage_eject_sd() {
+    if (!sdcard_mounted()) {
+        return -1;
+    }
+
+    // Pause the card watcher while the card goes away.
+    page_storage.is_sd_eject_active = true;
+
+    if (dvr_is_recording) {
+        dvr_cmd(DVR_STOP);
+    }
+    record_pending = false;
+
+    const char *applogfile = NULL;
+    if (log_file_opened()) {
+        applogfile = g_setting.storage.selftest ? SELF_TEST_FILE
+                                                : APP_LOG_FILE;
+        log_file_close();
+    }
+
+    page_storage_release_card_files();
+
+    const char *results_file = "/tmp/eject.result";
+    unlink(results_file);
+    system_exec("/mnt/app/script/ejectsd.sh > /tmp/ejectsd.log 2>&1");
+
+    int result = 1;
+    FILE *results = fopen(results_file, "r");
+    if (results) {
+        if (fscanf(results, "%d", &result) != 1) {
+            result = 1;
+        }
+        fclose(results);
+    }
+
+    clear_videofile_cnt();
+
+    // The card is still mounted when the eject failed: give the log back to it.
+    if (result != 0 && applogfile) {
+        if (g_setting.storage.selftest) {
+            log_file_open(applogfile);
+        } else {
+            settings_open_app_log();
+        }
+    }
+
+    page_storage.is_sd_eject_active = false;
+    return result;
 }
 
 /**
@@ -451,12 +561,13 @@ static lv_obj_t *page_storage_create(lv_obj_t *parent, panel_arr_t *arr) {
     snprintf(buf, sizeof(buf), "%.1fGB", g_setting.storage.low_space_alert_mb / 1000.0);
     lv_label_set_text(page_storage.low_space_slider.label, buf);
 
-    page_storage.format_sd = create_label_item(cont, _lang("Format SD Card"), 1, 2, 3);
-    page_storage.repair_sd = create_label_item(cont, _lang("Repair SD Card"), 1, 3, 3);
-    page_storage.clear_dvr = create_label_item(cont, _lang("Clear DVR Folder"), 1, 4, 3);
-    page_storage.clear_light = create_label_item(cont, _lang("Clear Light DVR"), 1, 5, 3);
+    page_storage.eject_sd = create_label_item(cont, _lang("Eject SD Card"), 1, 2, 3);
+    page_storage.format_sd = create_label_item(cont, _lang("Format SD Card"), 1, 3, 3);
+    page_storage.repair_sd = create_label_item(cont, _lang("Repair SD Card"), 1, 4, 3);
+    page_storage.clear_dvr = create_label_item(cont, _lang("Clear DVR Folder"), 1, 5, 3);
+    page_storage.clear_light = create_label_item(cont, _lang("Clear Light DVR"), 1, 6, 3);
     snprintf(buf, sizeof(buf), "< %s", _lang("Back"));
-    page_storage.back = create_label_item(cont, buf, 1, 6, 1);
+    page_storage.back = create_label_item(cont, buf, 1, 7, 1);
 
     page_storage.note = lv_label_create(cont);
     lv_obj_set_style_text_font(page_storage.note, UI_PAGE_LABEL_FONT, 0);
@@ -464,7 +575,7 @@ static lv_obj_t *page_storage_create(lv_obj_t *parent, panel_arr_t *arr) {
     lv_obj_set_style_text_color(page_storage.note, lv_color_hex(TEXT_COLOR_DEFAULT), 0);
     lv_obj_set_style_pad_top(page_storage.note, UI_PAGE_TEXT_PAD, 0);
     lv_label_set_long_mode(page_storage.note, LV_LABEL_LONG_WRAP);
-    lv_obj_set_grid_cell(page_storage.note, LV_GRID_ALIGN_START, 1, 4, LV_GRID_ALIGN_START, 7, 2);
+    lv_obj_set_grid_cell(page_storage.note, LV_GRID_ALIGN_START, 1, 4, LV_GRID_ALIGN_START, 8, 2);
 
     page_storage.status = create_msgbox_item(_lang("Status"), _lang("None"));
     lv_obj_add_flag(page_storage.status, LV_OBJ_FLAG_HIDDEN);
@@ -584,6 +695,24 @@ static void page_storage_on_click(uint8_t key, int sel) {
                 lv_obj_add_style(page_storage.low_space_slider.slider, &style_silder_select, LV_PART_MAIN);
                 page_storage.low_space_focused = true;
             }
+        }
+        break;
+    case ITEM_EJECT:
+        if (!page_storage.disable_controls) {
+            page_storage_cancel();
+            snprintf(buf, sizeof(buf), "%s #FF0000 %s...#", _lang("Eject SD Card"), _lang("Ejecting"));
+            lv_label_set_text(page_storage.eject_sd, buf);
+            lv_timer_handler();
+            int result = page_storage_eject_sd();
+            if (result == 0) {
+                snprintf(buf, sizeof(buf), "%s.\n%s.", _lang("You can remove the SD Card now"), _lang("Press click to exit"));
+            } else if (result < 0) {
+                snprintf(buf, sizeof(buf), "%s.\n%s.", _lang("No SD Card mounted"), _lang("Press click to exit"));
+            } else {
+                snprintf(buf, sizeof(buf), "%s.\n%s.", _lang("SD Card is busy, do not remove it"), _lang("Press click to exit"));
+            }
+            page_storage_open_status_box(_lang("SD Card Eject Status"), buf);
+            page_storage_cancel();
         }
         break;
     case ITEM_FORMAT:
@@ -755,6 +884,13 @@ bool page_storage_is_sd_repair_active() {
  */
 bool page_storage_is_sd_format_active() {
     return page_storage.is_sd_format_active;
+}
+
+/**
+ * Returns true if an eject is in progress.
+ */
+bool page_storage_is_sd_eject_active() {
+    return page_storage.is_sd_eject_active;
 }
 
 /**

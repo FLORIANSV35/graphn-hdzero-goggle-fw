@@ -50,7 +50,8 @@ static void detect_sdcard(void) {
     bool ok_to_execute =
         page_storage_was_sd_repair_invoked() &&
         !page_storage_is_sd_repair_active() &&
-        !page_storage_is_sd_format_active();
+        !page_storage_is_sd_format_active() &&
+        !page_storage_is_sd_eject_active();
 
     // Only run this logic when page storage repair thread
     // has been invoked at least once and that the sdcard
@@ -65,6 +66,12 @@ static void detect_sdcard(void) {
             g_sdcard_ready = true;
             if ((g_sdcard_enable && !sdcard_enable_last) || g_sdcard_det_req) {
                 sdcard_update_free_size();
+                // A card put back after a safe eject: the app log was closed
+                // for the eject, open it again on the new mount.
+                if (g_sdcard_enable && !sdcard_enable_last &&
+                    g_setting.storage.logging && !g_setting.storage.selftest && !log_file_opened()) {
+                    settings_open_app_log();
+                }
                 g_sdcard_det_req = 0;
                 g_sdcard_ready = false;
             }

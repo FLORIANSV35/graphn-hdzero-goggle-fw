@@ -233,6 +233,13 @@ A configurable low-space warning (Storage page, "Low Space Alert" slider, 1.0–
 - a "LOW SD SPACE" OSD banner while watching video — a normal OSD element, so it can be repositioned or
   hidden from OSD → Adjust OSD Elements like any other.
 
+### Safe SD card eject
+
+**Storage > Eject SD Card** stops the DVR, closes the files the goggle keeps open on the card, flushes and
+unmounts it. When it says "You can remove the SD Card now", the card can be pulled out with no risk for the
+recordings (an unmounted card is also not flagged for a repair at the next boot). Put it back to use it again.
+If the card is busy it says so and stays mounted.
+
 ### SD package
 
 Optional files that are not bundled in the firmware, to keep the app partition small. Copy the contents of
