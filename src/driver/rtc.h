@@ -71,6 +71,16 @@ void rtc_persist_tick();
  */
 void rtc_set_clock(const struct rtc_date *rd);
 
+// Time request written by the web portal (cgi-bin/time.cgi) when a phone opens
+// the page: the phone's local date and time, as seconds since 1970.
+#define RTC_PHONE_TIME_FILE "/tmp/portal_time"
+
+/**
+ *  Set the clock from a pending phone time request, if there is one, and remove
+ *  the request. Returns 1 when the clock was changed.
+ */
+int rtc_apply_phone_time(const char *path);
+
 /**
  *  Get Hardware Clock in UTC.
  */

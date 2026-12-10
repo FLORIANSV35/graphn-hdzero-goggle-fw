@@ -8,12 +8,14 @@
 
 #include "core/app_state.h"
 #include "core/battery.h"
+#include "core/dvr.h"
 #include "core/osd.h"
 #include "core/scan_core.h"
 #include "core/settings.h"
 #include "driver/fans.h"
 #include "driver/hardware.h"
 #include "driver/nct75.h"
+#include "driver/rtc.h"
 #include "driver/rtc6715.h"
 #include "lang/language.h"
 #include "core/sleep_mode.h"
@@ -412,6 +414,9 @@ static void page_tools_on_update(uint32_t delta_ms) {
     // The share ends as soon as the menu is left for the video.
     if (wifi_share_active() && !main_menu_is_shown())
         share_stop();
+    // The portal page asks for the phone's date and time (cgi-bin/time.cgi).
+    if (wifi_share_active() && !dvr_is_busy())
+        rtc_apply_phone_time(RTC_PHONE_TIME_FILE);
     static uint32_t share_acc;
     share_acc += delta_ms;
     if (wifi_share_active() && share_acc >= 1000) {

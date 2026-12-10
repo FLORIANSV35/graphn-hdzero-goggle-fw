@@ -97,7 +97,7 @@
 </style>
 </head>
 <body>
-<header><img src="/logo.png" alt="HDZero"><h1>HDZero Goggle</h1><span id="host"></span><span id="build" class="dim">__BUILD__</span></header>
+<header><img src="/logo.png" alt="HDZero"><h1>HDZero Goggle</h1><span id="host"></span><span id="build" class="dim">__BUILD__</span><span id="clockmsg"></span></header>
 <main>
   <section id="vids">
     <div id="player">
@@ -133,6 +133,26 @@
   var host = location.hostname || "192.168.2.1";
   $("host").textContent = host;
   if (/^__/.test($("build").textContent)) $("build").textContent = "";   // not stamped (a test copy)
+
+  // Sets the goggle clock to the phone's date and time each time the page opens.
+  // The goggle only changes it when it is more than a few seconds off, and the
+  // second request checks that it did.
+  function syncClock(checking) {
+    var now = new Date();
+    var local = Math.floor(now.getTime() / 1000 - now.getTimezoneOffset() * 60);
+    var x = new XMLHttpRequest();
+    x.open("GET", "/cgi-bin/time.cgi?t=" + local + "&" + now.getTime());
+    x.timeout = 10000;
+    x.onload = function () {
+      var r;
+      try { r = JSON.parse(x.responseText); } catch (e) { return; }
+      if (typeof r.d !== "number") return;
+      var off = Math.abs(r.d) > 5;
+      if (!checking && off) setTimeout(function () { syncClock(true); }, 3000);
+      else if (checking) $("clockmsg").textContent = off ? "Goggle clock not synced" : "Goggle clock synced";
+    };
+    x.send();
+  }
 
   function size(n) {
     if (n >= 1073741824) return (n / 1073741824).toFixed(2) + " GB";
@@ -727,6 +747,7 @@
   if (window.ResizeObserver) new ResizeObserver(updatePl).observe($("player"));
   window.addEventListener("resize", updatePl);
 
+  syncClock(false);
   loadList();
 })();
 </script>

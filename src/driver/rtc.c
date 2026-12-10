@@ -12,8 +12,10 @@
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <time.h>
+#include <unistd.h>
 
 #include <log/log.h>
 #include <minIni.h>
@@ -235,6 +237,47 @@ void rtc_set_clock(const struct rtc_date *rd) {
     if (rtc_hw_write(rd) > 0) {
         g_rtc_has_battery = 1;
     }
+}
+
+// A request older than this was left behind by an earlier share: ignore it.
+#define RTC_PHONE_TIME_MAX_AGE_S 30
+#define RTC_PHONE_TIME_MIN       1735689600L // 2025-01-01
+#define RTC_PHONE_TIME_MAX       2145916800L // 2038-01-01, time_t is 32 bits here
+
+int rtc_apply_phone_time(const char *path) {
+    FILE *fp = fopen(path, "r");
+    if (!fp)
+        return 0;
+
+    long long phone = 0;
+    int const fields = fscanf(fp, "%lld", &phone);
+    struct stat st;
+    int const has_stat = fstat(fileno(fp), &st) == 0;
+    fclose(fp);
+    unlink(path);
+
+    // The time that went by since the page sent it, measured on the clock
+    // that is about to be replaced.
+    long const age = has_stat ? (long)(time(NULL) - st.st_mtime) : -1;
+    if (fields != 1 || phone < RTC_PHONE_TIME_MIN || phone >= RTC_PHONE_TIME_MAX ||
+        age < 0 || age > RTC_PHONE_TIME_MAX_AGE_S) {
+        LOGW("clock: phone time request ignored");
+        return 0;
+    }
+
+    struct timeval tv = {.tv_sec = (time_t)(phone + age), .tv_usec = 0};
+    struct rtc_date before, rd;
+    rtc_get_clock(&before);
+    rtc_tv2rd(&tv, &rd);
+    if (rtc_has_valid_date(&rd) != 0) {
+        LOGW("clock: phone time request ignored");
+        return 0;
+    }
+    rtc_set_clock(&rd);
+    LOGI("clock: set from the phone, was " RTC_LOG_FORMAT, before.year, before.month, before.day,
+         before.hour, before.min, before.sec);
+    rtc_print(&rd);
+    return 1;
 }
 
 /**

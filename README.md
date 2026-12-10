@@ -190,6 +190,8 @@ What the share does to the goggle:
 |---|---|---|
 | ![Portal: clip list](docs/wifi-share/portal-list.png) | ![Portal: making a light copy](docs/wifi-share/portal-light-copy.png) | ![Portal: playing the light copy](docs/wifi-share/portal-play.png) |
 
+- Opening the page sets the goggle clock to the phone's date and time, when they differ by more than a few
+  seconds; the header then shows **Goggle clock synced**.
 - The list shows a thumbnail per clip, newest first, two per row on a phone. A star marks the favourites
   (the `Favorites/` folder) and the **Favorites** button filters on them. The date strip on the right works
   like the Playback page's: tap a day to jump to it.
