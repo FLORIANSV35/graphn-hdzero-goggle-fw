@@ -80,6 +80,10 @@ static lv_coord_t row_dsc[] = {H, H, H, H, H, H, H, H, H, H, H, H, H, H, LV_GRID
 
 static lv_obj_t *chart_img;
 static bool chart_open;
+// The Frequency Chart is up (not the Focus Chart): the right button then switches
+// between its two versions, without and with the Lowband channels.
+static bool freq_chart_open;
+static bool freq_chart_lowband; // kept while the goggles stay on
 
 // Temperature info row: g_temperature is refreshed by thread_peripheral every
 // few seconds, in tenths of a degree C (same unit the page_fans.c thresholds use).
@@ -422,10 +426,11 @@ static void page_tools_on_update(uint32_t delta_ms) {
 
 static void show_chart(bool is_focus_chart) {
     char filename[128];
+    const char *freq_img = freq_chart_lowband ? FREQ_CHART_LOWBAND_IMG : FREQ_CHART_IMG;
 #if defined(HDZGOGGLE) || defined(HDZGOGGLE2)
-    osd_resource_path(filename, "%s", OSD_RESOURCE_1080, is_focus_chart ? FOCUS_CHART_IMG : FREQ_CHART_IMG);
+    osd_resource_path(filename, "%s", OSD_RESOURCE_1080, is_focus_chart ? FOCUS_CHART_IMG : freq_img);
 #elif defined(HDZBOXPRO)
-    osd_resource_path(filename, "%s", OSD_RESOURCE_720, is_focus_chart ? FOCUS_CHART_IMG : FREQ_CHART_IMG);
+    osd_resource_path(filename, "%s", OSD_RESOURCE_720, is_focus_chart ? FOCUS_CHART_IMG : freq_img);
 #endif
     lv_img_set_src(chart_img, filename);
 
@@ -433,6 +438,7 @@ static void show_chart(bool is_focus_chart) {
     lv_obj_clear_flag(chart_img, LV_OBJ_FLAG_HIDDEN);
     lvgl_screen_orbit(false);
     chart_open = true;
+    freq_chart_open = !is_focus_chart;
 }
 
 static void hide_chart(void) {
@@ -441,6 +447,7 @@ static void hide_chart(void) {
     lv_obj_add_flag(chart_img, LV_OBJ_FLAG_HIDDEN);
     lvgl_screen_orbit(g_setting.osd.orbit > 0);
     chart_open = false;
+    freq_chart_open = false;
 }
 
 static lv_obj_t *note_label;
@@ -955,6 +962,13 @@ static void page_tools_on_click(uint8_t key, int sel) {
     }
 }
 
+static void page_tools_on_right_button(bool is_short) {
+    if (is_short && chart_open && freq_chart_open) {
+        freq_chart_lowband = !freq_chart_lowband;
+        show_chart(false);
+    }
+}
+
 page_pack_t pp_tools = {
     .p_arr = {
         .cur = 0,
@@ -968,5 +982,5 @@ page_pack_t pp_tools = {
     .on_update = page_tools_on_update,
     .on_roller = page_tools_on_roller,
     .on_click = page_tools_on_click,
-    .on_right_button = NULL,
+    .on_right_button = page_tools_on_right_button,
 };

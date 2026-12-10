@@ -64,9 +64,9 @@ sed -i "s/__BUILD__/${APP_VERSION} $(date +%d%H%M)/" ${APP_DIR}/portal/www/index
 # copies mkapp/ first, so the source tree is untouched).
 OSD_GOGGLE_DIR=$APP_DIR/resource/OSD/GOGGLE
 if [ $PLATFORM == "HDZBOXPRO" ]; then
-    rm -f $OSD_GOGGLE_DIR/FHD/focus_chart.png $OSD_GOGGLE_DIR/FHD/freq_chart.png
+    rm -f $OSD_GOGGLE_DIR/FHD/focus_chart.png $OSD_GOGGLE_DIR/FHD/freq_chart*.png
 else
-    rm -f $OSD_GOGGLE_DIR/focus_chart.png $OSD_GOGGLE_DIR/freq_chart.png
+    rm -f $OSD_GOGGLE_DIR/focus_chart.png $OSD_GOGGLE_DIR/freq_chart*.png
 fi
 
 rm -rf $IMG_DIR

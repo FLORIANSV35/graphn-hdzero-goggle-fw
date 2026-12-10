@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Draws the Frequency Chart shown in Tools (freq_chart.png, HD and FHD).
+"""Draws the Frequency Chart shown in Tools (freq_chart.png, HD and FHD), and
+its Lowband variant (freq_chart_lowband.png) the right button switches to.
 
 An original drawing: the band frequencies are plain technical data (the
 standard analog 5.8 GHz band plans A, B, E, F/I and R, and the digital D, J, O
 and Q channel plans of the Walksnail / DJI systems). Dark background,
 Montserrat (the UI font, in utilities/font).
 
-    python3 utilities/gen_freq_chart.py OUT_DIR    # writes OUT_DIR/freq_chart_{hd,fhd}.png
+    python3 utilities/gen_freq_chart.py OUT_DIR
+    # writes OUT_DIR/freq_chart_{hd,fhd}.png and freq_chart_lowband_{hd,fhd}.png
 
 Then shrink them (128 colors keeps the band hues right):
     pngquant --quality=70-100 --colors 128 --speed 1 --strip -o freq_chart.png freq_chart_hd.png
@@ -25,6 +27,7 @@ GRID = (34, 36, 42)
 GRID_MAJOR = (60, 63, 72)
 
 F_MIN, F_MAX = 5630, 5960
+LOWBAND_F_MIN = 5310
 
 
 def numbered(letter, freqs):
@@ -63,6 +66,16 @@ BANDS = [
      numbered("Q", [5677, 5794, 5902])),
 ]
 
+# Rows added by the Lowband variant, below Raceband: the analog L band and the
+# HDZero Lowband (src/core/scan_core.c), which do not share their frequencies.
+LOWBAND_BANDS = [
+    ("L", "L", (240, 214, 84), "Analog Lowband", ANALOG_BW, 0,
+     numbered("L", [5333, 5373, 5413, 5453, 5493, 5533, 5573, 5613])),
+    ("HL", "L", (255, 140, 190), "HDZero Lowband", ANALOG_BW, 0,
+     numbered("L", [5362, 5399, 5436, 5473, 5510, 5547, 5584, 5621])),
+]
+HDZERO |= {("HL", i) for i in range(1, 9)}
+
 SS = 2  # supersampling for smooth edges
 
 
@@ -70,7 +83,13 @@ def mix(c, bg, a):
     return tuple(int(bg[i] + (c[i] - bg[i]) * a) for i in range(3))
 
 
-def render(w, h):
+def render(w, h, lowband=False):
+    f_min = LOWBAND_F_MIN if lowband else F_MIN
+    bands = BANDS
+    if lowband:
+        after_r = [b[0] for b in BANDS].index("R") + 1
+        bands = BANDS[:after_r] + LOWBAND_BANDS + BANDS[after_r:]
+
     s = w / 1920.0
     W, H = w * SS, h * SS
 
@@ -87,25 +106,25 @@ def render(w, h):
     y_axis = px(132)
 
     def fx(f):
-        return x0 + (f - F_MIN) * (x1 - x0) // (F_MAX - F_MIN)
+        return x0 + (f - f_min) * (x1 - x0) // (F_MAX - f_min)
 
-    rows = len(BANDS)
+    rows = len(bands)
     y_rows = px(150)
-    pitch = px(96)
+    pitch = px(80 if lowband else 96)  # two more rows to fit with Lowband
     y_end = y_rows + rows * pitch
 
     d.text((px(60), px(34)), "FPV FREQUENCY REFERENCE", font=font(46), fill=TEXT)
     d.text((px(1860), px(50)), "MHz", font=font(30), fill=DIM, anchor="ra")
 
     # axis: faint line every 10 MHz, stronger and labelled every 50
-    for f in range(5630, F_MAX + 1, 10):
+    for f in range(f_min, F_MAX + 1, 10):
         major = f % 50 == 0
         d.line([(fx(f), y_axis + (0 if major else px(10))), (fx(f), y_end)],
                fill=GRID_MAJOR if major else GRID, width=max(1, px(1)))
-    for f in range(5650, 5951, 50):
+    for f in range((f_min // 50 + 1) * 50, 5951, 50):
         d.text((fx(f), y_axis - px(8)), str(f), font=font(28), fill=TEXT, anchor="ms")
 
-    ppm = (x1 - x0) / float(F_MAX - F_MIN)  # pixels per MHz
+    ppm = (x1 - x0) / float(F_MAX - f_min)  # pixels per MHz
 
     def channel(cx, y, name, freq, color, bw_mhz, core_mhz, hdzero):
         bw, bh = int(bw_mhz * ppm), px(44)
@@ -120,20 +139,21 @@ def render(w, h):
         d.text((cx, y + bh // 2), name, font=font(26), fill=TEXT, anchor="mm")
         d.text((cx, y + bh + px(4)), str(freq), font=font(18), fill=DIM, anchor="ma")
 
-    for r, (key, label, color, desc, bw_mhz, core_mhz, channels) in enumerate(BANDS):
+    for r, (key, label, color, desc, bw_mhz, core_mhz, channels) in enumerate(bands):
         y = y_rows + r * pitch
         d.text((px(60), y + px(2)), label, font=font(46), fill=color)
-        d.text((px(60), y + px(58)), desc, font=font(15), fill=DIM)
+        d.text((px(60), y + px(52 if lowband else 58)), desc, font=font(15), fill=DIM)
         for i, (name, f) in enumerate(channels):
             channel(fx(f), y + px(6), name, f, color, bw_mhz, core_mhz, (key, i + 1) in HDZERO)
 
     # legend
-    ly = y_end + px(18)
+    ly = y_end + px(4 if lowband else 18)
     d.rounded_rectangle([px(60), ly, px(60) + px(44), ly + px(32)], radius=px(8),
                         fill=mix(HDZ_WHITE, BG, 0.28), outline=HDZ_WHITE, width=max(2, px(4)))
     d.text((px(118), ly + px(16)), "HDZero channel", font=font(22), fill=TEXT, anchor="lm")
     d.text((px(380), ly + px(16)),
-           "Bar width = channel bandwidth (analog about 18 MHz). HDZero Lowband (5362-5621 MHz) is off this scale.",
+           "Bar width = channel bandwidth (analog about 18 MHz). Right button: %s Lowband."
+           % ("hide" if lowband else "show"),
            font=font(20), fill=DIM, anchor="lm")
 
     return img.resize((w, h), Image.LANCZOS)
@@ -142,6 +162,7 @@ def render(w, h):
 if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else "."
     os.makedirs(out, exist_ok=True)
-    render(1280, 720).save(os.path.join(out, "freq_chart_hd.png"))
-    render(1920, 1080).save(os.path.join(out, "freq_chart_fhd.png"))
+    for lowband, name in ((False, "freq_chart"), (True, "freq_chart_lowband")):
+        render(1280, 720, lowband).save(os.path.join(out, name + "_hd.png"))
+        render(1920, 1080, lowband).save(os.path.join(out, name + "_fhd.png"))
     print("ok")

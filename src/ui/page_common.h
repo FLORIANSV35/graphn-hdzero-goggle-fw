@@ -75,6 +75,7 @@ extern "C" {
 #define DEF_VIDEOICON    "videoicon.jpg"
 #define FOCUS_CHART_IMG  "focus_chart.png"
 #define FREQ_CHART_IMG   "freq_chart.png"
+#define FREQ_CHART_LOWBAND_IMG "freq_chart_lowband.png"
 #define DIAL_CLICK_IMG   "dial_click.png"
 #define DIAL_SCROLL_IMG  "dial_scroll.png"
 #define RIGHT_BUTTON_IMG "right_button.png"
