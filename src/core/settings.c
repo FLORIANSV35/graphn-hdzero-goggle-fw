@@ -47,6 +47,7 @@ const setting_t g_setting_defaults = {
         .auto_mode = true,
         .left_speed = 5,
         .right_speed = 5,
+        .top_manual = false,
     },
     .autoscan = {
         .status = SETTING_AUTOSCAN_STATUS_ON,
@@ -463,6 +464,7 @@ void settings_load(void) {
     g_setting.fans.top_speed = ini_getl("fans", "top_speed", g_setting_defaults.fans.top_speed, SETTING_INI);
     g_setting.fans.left_speed = ini_getl("fans", "left_speed", g_setting_defaults.fans.left_speed, SETTING_INI);
     g_setting.fans.right_speed = ini_getl("fans", "right_speed", g_setting_defaults.fans.right_speed, SETTING_INI);
+    g_setting.fans.top_manual = settings_get_bool("fans", "top_manual", g_setting_defaults.fans.top_manual);
 
     // source
     g_setting.source.analog_module = ini_getl("source", "analog_module", g_setting_defaults.source.analog_module, SETTING_INI);

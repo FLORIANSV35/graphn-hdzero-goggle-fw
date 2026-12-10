@@ -11,6 +11,9 @@ extern "C" {
 
 #define FAN_TEMPERATURE_THR_H 750 // 75C
 #define FAN_TEMPERATURE_THR_L 650 // 65C
+// Top fan of the goggles (sensor in the top shell): speed up above 45C, down below 38C.
+#define TOP_TEMPERATURE_THR_H 450
+#define TOP_TEMPERATURE_THR_L 380
 #define RESPEED_WAIT_TIME     50  // 200 = 30s
 
 #define SIDE_TEMPERATURE_RISKH 850 // 85C Risk high

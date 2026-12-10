@@ -46,6 +46,7 @@ extern "C" {
 #define fan3_bmp         "fan3.bmp"
 #define fan4_bmp         "fan4.bmp"
 #define fan5_bmp         "fan5.bmp"
+#define fanA_bmp         "fanA.bmp" // top fan on automatic
 #define fan6_bmp         "fan6.bmp"
 #define VtxTemp1_bmp     "VtxTemp1.bmp"
 #define VtxTemp2_bmp     "VtxTemp2.bmp"

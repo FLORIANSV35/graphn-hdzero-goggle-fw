@@ -39,23 +39,39 @@ static btn_group_t btn_group_fans;
 
 static slider_group_t slider_group[2];
 
-static void update_visibility() {
+#define AUTO_FAN_START 2
+// Speed auto control currently gives each fan.
+static uint8_t auto_speed[FAN_COUNT] = {AUTO_FAN_START, AUTO_FAN_START, AUTO_FAN_START};
+
+// The goggles' top fan has its own selector, 1..5 then A (automatic), so it can
+// be set apart from the side fans, which Auto Control drives. The BoxPro has
+// that one fan only: Auto Control is its automatic mode.
 #if defined(HDZBOXPRO)
-    slider_enable(&slider_group[0], btn_group_fans.current != 0);
-    if (btn_group_fans.current == 0) {
-        lv_obj_clear_flag(pp_fans.p_arr.panel[1], FLAG_SELECTABLE);
-    } else {
+#define TOP_FAN_LAST MAX_FAN_TOP
+#else
+#define TOP_FAN_AUTO (MAX_FAN_TOP + 1) // the "A" step of the selector
+#define TOP_FAN_LAST TOP_FAN_AUTO
+#endif
+
+static void update_visibility() {
+    bool manual = btn_group_fans.current != 0;
+
+#if defined(HDZBOXPRO)
+    slider_enable(&slider_group[0], manual);
+    if (manual) {
         lv_obj_add_flag(pp_fans.p_arr.panel[1], FLAG_SELECTABLE);
+    } else {
+        lv_obj_clear_flag(pp_fans.p_arr.panel[1], FLAG_SELECTABLE);
     }
 #else
     slider_enable(&slider_group[0], true);
     lv_obj_add_flag(pp_fans.p_arr.panel[1], FLAG_SELECTABLE);
 
-    slider_enable(&slider_group[1], btn_group_fans.current != 0);
-    if (btn_group_fans.current == 0) {
-        lv_obj_clear_flag(pp_fans.p_arr.panel[2], FLAG_SELECTABLE);
-    } else {
+    slider_enable(&slider_group[1], manual);
+    if (manual) {
         lv_obj_add_flag(pp_fans.p_arr.panel[2], FLAG_SELECTABLE);
+    } else {
+        lv_obj_clear_flag(pp_fans.p_arr.panel[2], FLAG_SELECTABLE);
     }
 #endif
 }
@@ -68,6 +84,50 @@ static void fans_manual_override() {
     settings_put_bool("fans", "auto", g_setting.fans.auto_mode);
     btn_group_set_sel(&btn_group_fans, 1);
     update_visibility();
+}
+
+// Where the top fan selector stands.
+static int top_fan_position() {
+#if !defined(HDZBOXPRO)
+    if (!g_setting.fans.top_manual)
+        return TOP_FAN_AUTO;
+#endif
+    return g_setting.fans.top_speed;
+}
+
+static void top_fan_show() {
+    char str[12];
+    int const position = top_fan_position();
+
+    lv_slider_set_value(slider_group[0].slider, position, LV_ANIM_OFF);
+    if (position > MAX_FAN_TOP)
+        snprintf(str, sizeof(str), "A");
+    else
+        snprintf(str, sizeof(str), "%d", position);
+    lv_label_set_text(slider_group[0].label, str);
+}
+
+// A choice made by the user, from the menu, the function button or the dial.
+static void top_fan_select(int position) {
+    if (position < MIN_FAN_TOP)
+        position = MIN_FAN_TOP;
+    else if (position > TOP_FAN_LAST)
+        position = TOP_FAN_LAST;
+
+#if defined(HDZBOXPRO)
+    fans_manual_override();
+#else
+    g_setting.fans.top_manual = position != TOP_FAN_AUTO;
+    settings_put_bool("fans", "top_manual", g_setting.fans.top_manual);
+#endif
+
+    // On A, fans_auto_ctrl() takes the fan over at its next pass.
+    if (position <= MAX_FAN_TOP) {
+        g_setting.fans.top_speed = position;
+        fans_top_setspeed(position);
+        ini_putl("fans", "top_speed", position, SETTING_INI);
+    }
+    top_fan_show();
 }
 
 static lv_obj_t *page_fans_create(lv_obj_t *parent, panel_arr_t *arr) {
@@ -101,10 +161,8 @@ static lv_obj_t *page_fans_create(lv_obj_t *parent, panel_arr_t *arr) {
     btn_group_set_sel(&btn_group_fans, !g_setting.fans.auto_mode);
 
     create_slider_item(&slider_group[0], cont, _lang("Top Fan"), MAX_FAN_TOP, 2, rows++);
-    lv_slider_set_range(slider_group[0].slider, MIN_FAN_TOP, MAX_FAN_TOP);
-    lv_slider_set_value(slider_group[0].slider, g_setting.fans.top_speed, LV_ANIM_OFF);
-    snprintf(buf, sizeof(buf), "%d", g_setting.fans.top_speed);
-    lv_label_set_text(slider_group[0].label, buf);
+    lv_slider_set_range(slider_group[0].slider, MIN_FAN_TOP, TOP_FAN_LAST);
+    top_fan_show();
 
 #if defined(HDZGOGGLE) || defined(HDZGOGGLE2)
     create_slider_item(&slider_group[1], cont, _lang("Side Fans"), MAX_FAN_SIDE, 2, rows++);
@@ -124,48 +182,11 @@ static lv_obj_t *page_fans_create(lv_obj_t *parent, panel_arr_t *arr) {
 }
 
 static void fans_top_speed_inc() {
-    char buf[12];
-    int32_t value;
-
-#if defined(HDZBOXPRO)
-    fans_manual_override();
-#endif
-
-    value = lv_slider_get_value(slider_group[0].slider);
-    if (value < MAX_FAN_TOP)
-        value += 1;
-
-    lv_slider_set_value(slider_group[0].slider, value, LV_ANIM_OFF);
-
-    snprintf(buf, sizeof(buf), "%d", value);
-    lv_label_set_text(slider_group[0].label, buf);
-
-    fans_top_setspeed(value);
-
-    g_setting.fans.top_speed = value;
-    ini_putl("fans", "top_speed", value, SETTING_INI);
+    top_fan_select(top_fan_position() + 1);
 }
 
 static void fans_top_speed_dec() {
-    char buf[12];
-    int32_t value;
-
-#if defined(HDZBOXPRO)
-    fans_manual_override();
-#endif
-
-    value = lv_slider_get_value(slider_group[0].slider);
-    if (value > MIN_FAN_TOP)
-        value -= 1;
-
-    lv_slider_set_value(slider_group[0].slider, value, LV_ANIM_OFF);
-    snprintf(buf, sizeof(buf), "%d", value);
-    lv_label_set_text(slider_group[0].label, buf);
-
-    fans_top_setspeed(value);
-
-    g_setting.fans.top_speed = (uint8_t)value;
-    ini_putl("fans", "top_speed", value, SETTING_INI);
+    top_fan_select(top_fan_position() - 1);
 }
 
 static void fans_side_speed_inc() {
@@ -289,24 +310,15 @@ static void page_fans_mode_on_click(uint8_t key, int sel) {
     }
 }
 
+// The function button cycles the top fan: 1, 2, 3, 4, 5, A on the goggles;
+// 1..5 on the BoxPro, where it also switches Auto Control off.
 void step_topfan() {
-    char str[10];
-
 #if defined(HDZBOXPRO)
-    fans_manual_override();
+    int const position = fan_speed.top;
+#else
+    int const position = top_fan_position();
 #endif
-
-    if (fan_speed.top == MAX_FAN_TOP)
-        g_setting.fans.top_speed = MIN_FAN_TOP;
-    else
-        g_setting.fans.top_speed = fan_speed.top + 1;
-
-    fans_top_setspeed(g_setting.fans.top_speed);
-    ini_putl("fans", "top_speed", g_setting.fans.top_speed, SETTING_INI);
-
-    lv_slider_set_value(slider_group[0].slider, g_setting.fans.top_speed, LV_ANIM_OFF);
-    snprintf(str, sizeof(str), "%d", g_setting.fans.top_speed);
-    lv_label_set_text(slider_group[0].label, str);
+    top_fan_select(position >= TOP_FAN_LAST ? MIN_FAN_TOP : position + 1);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -314,18 +326,28 @@ void step_topfan() {
 static uint16_t respeed_cnt[FAN_COUNT] = {0, 0, 0}; //[0]=top,[1]=right,[2]=left
 static uint8_t respeeding[FAN_COUNT] = {0, 0, 0};
 
+// The BoxPro has a single sensor, read on the heatsink like the side fans; the
+// goggles' top sensor sits in the top shell and reads much cooler.
+#if defined(HDZBOXPRO)
+#define TOP_FAN_THR_H FAN_TEMPERATURE_THR_H
+#define TOP_FAN_THR_L FAN_TEMPERATURE_THR_L
+#else
+#define TOP_FAN_THR_H TOP_TEMPERATURE_THR_H
+#define TOP_FAN_THR_L TOP_TEMPERATURE_THR_L
+#endif
+
 uint8_t adj_speed(int which, uint8_t cur_speed, int tempe) {
     uint8_t new_speed = cur_speed;
 
     switch (which) {
     case FAN_TOP:
-        if (tempe > FAN_TEMPERATURE_THR_H) {
+        if (tempe > TOP_FAN_THR_H) {
             if (new_speed != MAX_FAN_TOP) {
                 new_speed++;
                 respeeding[which] = 1;
                 respeed_cnt[which] = 0;
             }
-        } else if (tempe < FAN_TEMPERATURE_THR_L) {
+        } else if (tempe < TOP_FAN_THR_L) {
             if (new_speed != MIN_FAN_TOP) {
                 new_speed--;
                 respeeding[which] = 1;
@@ -359,21 +381,46 @@ uint8_t adj_speed(int which, uint8_t cur_speed, int tempe) {
     return new_speed;
 }
 
+static void fan_set(int which, uint8_t speed) {
+    switch (which) {
+    case FAN_TOP:
+        fans_top_setspeed(speed);
+        break;
+    case FAN_LEFT:
+        fans_left_setspeed(speed);
+        break;
+    case FAN_RIGHT:
+        fans_right_setspeed(speed);
+        break;
+    }
+}
+
 void fans_auto_ctrl_core(int which, int tempe, bool binit) {
-    static uint8_t speed[FAN_COUNT] = {2, 2, 2};
     uint8_t new_spd;
 
     //////////////////////////////////////////////////////////////////////////////////
     // reinit auto speed
     if (binit) {
-        speed[0] = speed[1] = speed[2] = 2; // Initial fan speed for auto mode
-        respeed_cnt[0] = respeed_cnt[1] = respeed_cnt[2] = 0;
-        respeeding[0] = respeeding[1] = respeeding[2] = 0;
-#if defined(HDZBOXPRO)
-        fans_top_setspeed(speed[0]);
-#endif
-        fans_left_setspeed(speed[1]);
-        fans_right_setspeed(speed[2]);
+        auto_speed[which] = AUTO_FAN_START; // Initial fan speed for auto mode
+        respeed_cnt[which] = 0;
+        respeeding[which] = 0;
+        fan_set(which, auto_speed[which]);
+    }
+
+    // A sensor that cannot be read reports -1 (the left one, which carries a
+    // +100 offset, 99). Do not take that for a cold fan and drop to the minimum:
+    // hold the speed set in the menu until the sensor answers again.
+    if (tempe < 0 || (which == FAN_LEFT && tempe <= 99)) {
+        uint8_t fallback = which == FAN_TOP ? g_setting.fans.top_speed
+                           : which == FAN_LEFT ? g_setting.fans.left_speed
+                                               : g_setting.fans.right_speed;
+        if (auto_speed[which] != fallback) {
+            auto_speed[which] = fallback;
+            respeeding[which] = 0;
+            respeed_cnt[which] = 0;
+            fan_set(which, fallback);
+        }
+        return;
     }
 
     if (respeeding[which]) {
@@ -385,20 +432,10 @@ void fans_auto_ctrl_core(int which, int tempe, bool binit) {
         return;
     }
 
-    new_spd = adj_speed(which, speed[which], tempe);
-    if (new_spd != speed[which]) {
-        speed[which] = new_spd;
-        switch (which) {
-        case FAN_TOP:
-            fans_top_setspeed(speed[which]);
-            break;
-        case FAN_LEFT:
-            fans_left_setspeed(speed[which]);
-            break;
-        case FAN_RIGHT:
-            fans_right_setspeed(speed[which]);
-            break;
-        }
+    new_spd = adj_speed(which, auto_speed[which], tempe);
+    if (new_spd != auto_speed[which]) {
+        auto_speed[which] = new_spd;
+        fan_set(which, new_spd);
     }
 }
 
@@ -458,6 +495,7 @@ bool rescue_from_hot() {
 
 void fans_auto_ctrl() {
     static uint8_t auto_mode_d;
+    static bool top_auto_d;
     static fan_speed_t speed;
     uint8_t binit_r, binit_f;
 
@@ -468,18 +506,25 @@ void fans_auto_ctrl() {
     binit_f = (auto_mode_d == 1) && (g_setting.fans.auto_mode == 0); // Auto   mode -> manual
     auto_mode_d = g_setting.fans.auto_mode;
 
-    if (g_setting.fans.auto_mode) {
+    // Top fan
 #if defined(HDZBOXPRO)
-        fans_auto_ctrl_core(FAN_TOP, g_temperature.top, binit_r);
-        fans_auto_ctrl_core(FAN_RIGHT, g_temperature.right, false);
-        fans_auto_ctrl_core(FAN_LEFT, g_temperature.left, false);
+    bool const top_auto = g_setting.fans.auto_mode;
 #else
+    bool const top_auto = !g_setting.fans.top_manual;
+#endif
+    if (top_auto)
+        fans_auto_ctrl_core(FAN_TOP, g_temperature.top, !top_auto_d);
+    else if (fan_speed.top != g_setting.fans.top_speed)
+        fans_top_setspeed(g_setting.fans.top_speed);
+    top_auto_d = top_auto;
+
+    // Side fans
+    if (g_setting.fans.auto_mode) {
         fans_auto_ctrl_core(FAN_RIGHT, g_temperature.right, binit_r);
         fans_auto_ctrl_core(FAN_LEFT, g_temperature.left, binit_r);
-#endif
     } else {
         if (binit_f)
-            speed.top = speed.left = speed.right = 0xFF;
+            speed.left = speed.right = 0xFF;
 
         if (speed.right != g_setting.fans.right_speed) {
             fans_right_setspeed(g_setting.fans.right_speed);
@@ -490,21 +535,7 @@ void fans_auto_ctrl() {
             fans_left_setspeed(g_setting.fans.left_speed);
             speed.left = g_setting.fans.left_speed;
         }
-
-#if defined(HDZBOXPRO)
-        if (speed.top != g_setting.fans.top_speed) {
-            fans_top_setspeed(g_setting.fans.top_speed);
-            speed.top = g_setting.fans.top_speed;
-        }
-#endif
     }
-
-#if !defined(HDZBOXPRO)
-    if (speed.top != g_setting.fans.top_speed) {
-        fans_top_setspeed(g_setting.fans.top_speed);
-        speed.top = g_setting.fans.top_speed;
-    }
-#endif
 }
 
 void change_topfan(uint8_t key) {

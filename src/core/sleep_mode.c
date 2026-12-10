@@ -15,6 +15,7 @@
 
 static app_state_t previousState;
 static int fans_auto_mode_save;
+static bool fans_top_manual_save;
 static fan_speed_t fan_speed_save;
 
 static uint16_t beepCnt = 0;
@@ -47,6 +48,8 @@ void go_sleep() {
 
     // Minimum fan
     fans_auto_mode_save = g_setting.fans.auto_mode;
+    fans_top_manual_save = g_setting.fans.top_manual;
+    g_setting.fans.top_manual = true;
     fan_speed_save.top = fan_speed.top;
     fan_speed_save.left = fan_speed.left;
     fan_speed_save.right = fan_speed.right;
@@ -74,6 +77,7 @@ void wake_up() {
 
     g_setting.fans.top_speed = fan_speed_save.top;
     g_setting.fans.auto_mode = fans_auto_mode_save;
+    g_setting.fans.top_manual = fans_top_manual_save;
     fans_top_setspeed(fan_speed_save.top);
 
     app_state_push(previousState);
@@ -100,6 +104,7 @@ void sleep_reminder() {
 
 static bool power_save_on = false;
 static int ps_fans_auto_mode;
+static bool ps_fans_top_manual;
 static fan_speed_t ps_fan_speed;
 static bool ps_fans_min;
 
@@ -121,6 +126,8 @@ void power_save_enter(void) {
     rtc6715.init(0, 0);
 
     ps_fans_auto_mode = g_setting.fans.auto_mode;
+    ps_fans_top_manual = g_setting.fans.top_manual;
+    g_setting.fans.top_manual = true;
     ps_fan_speed.top = fan_speed.top;
     ps_fan_speed.left = fan_speed.left;
     ps_fan_speed.right = fan_speed.right;
@@ -153,6 +160,7 @@ void power_save_exit(void) {
     fans_left_setspeed(ps_fan_speed.left);
     g_setting.fans.top_speed = ps_fan_speed.top;
     g_setting.fans.auto_mode = ps_fans_auto_mode;
+    g_setting.fans.top_manual = ps_fans_top_manual;
     fans_top_setspeed(ps_fan_speed.top);
 }
 
@@ -165,6 +173,7 @@ void power_save_fans(bool minimum) {
         g_setting.fans.left_speed = MIN_FAN_SIDE;
         g_setting.fans.right_speed = MIN_FAN_SIDE;
         g_setting.fans.auto_mode = 0;
+        g_setting.fans.top_manual = true;
         fans_top_setspeed(MIN_FAN_TOP);
         fans_left_setspeed(MIN_FAN_SIDE);
         fans_right_setspeed(MIN_FAN_SIDE);
@@ -175,6 +184,7 @@ void power_save_fans(bool minimum) {
         fans_left_setspeed(ps_fan_speed.left);
         g_setting.fans.top_speed = ps_fan_speed.top;
         g_setting.fans.auto_mode = ps_fans_auto_mode;
+        g_setting.fans.top_manual = ps_fans_top_manual;
         fans_top_setspeed(ps_fan_speed.top);
     }
 }

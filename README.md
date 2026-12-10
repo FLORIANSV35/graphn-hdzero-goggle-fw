@@ -240,6 +240,14 @@ unmounts it. When it says "You can remove the SD Card now", the card can be pull
 recordings (an unmounted card is also not flagged for a repair at the next boot). Put it back to use it again.
 If the card is busy it says so and stays mounted.
 
+### Fans
+
+On the Goggle 1 and 2 the top fan has its own selector, **1 2 3 4 5 A**, in the Fans menu and on the
+"Toggle fan speed" function button. **A** is automatic (the default): it speeds up above 45 °C on the top
+sensor and slows down below 38 °C. It is independent of the side fans: **Auto Control** On drives them from
+their temperature, Off lets you set them with the **Side Fans** slider. The BoxPro keeps its single fan
+under **Auto Control**.
+
 ### SD package
 
 Optional files that are not bundled in the firmware, to keep the app partition small. Copy the contents of

@@ -12,6 +12,7 @@ typedef struct {
     bool auto_mode;
     uint8_t left_speed;
     uint8_t right_speed;
+    bool top_manual; // goggles: top fan set by hand while auto control keeps the side fans
 } setting_fan_t;
 
 typedef struct {
