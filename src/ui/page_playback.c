@@ -425,6 +425,13 @@ static int pb_scan_dir(const char *dir, bool favorite, pb_scan_entry_t *out, int
         if (strcasecmp(dot, "." REC_packTS) != 0 && strcasecmp(dot, "." REC_packMP4) != 0)
             continue;
 
+        // A clip list entry keeps the name in a fixed buffer (media_file_node_t):
+        // a longer name (a file copied onto the card by hand) cannot be listed.
+        if (strlen(in_file->d_name) >= sizeof(((media_file_node_t *)0)->filename)) {
+            LOGW("playback: %s skipped, name too long", in_file->d_name);
+            continue;
+        }
+
         char fname[512];
         snprintf(fname, sizeof(fname), "%s%s", dir, in_file->d_name);
 
