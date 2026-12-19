@@ -101,11 +101,53 @@
     li .btn.conv .ico { font-size:13px; font-weight:700; letter-spacing:.3px; }
   }
   @media (max-width:480px) { main { padding:10px 54px 10px 10px; } #player { margin:0 -54px 0 -10px; padding-left:10px; padding-right:54px; } }
+
+  /* tabs: Videos / Firmware */
+  [hidden] { display:none !important; }
+  #tabs { display:flex; gap:8px; padding:8px 12px 0; max-width:1000px; margin:0 auto; }
+  #tabs button { flex:1; min-height:42px; border-radius:21px; border:1px solid var(--line); background:var(--panel); color:var(--dim); font:inherit; font-size:15px; cursor:pointer; }
+  #tabs button.on { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  #fw .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px; margin:12px 0; }
+  #fw h2 { margin:0 0 8px; font-size:15px; color:var(--dim); font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
+  #fw .row { display:flex; gap:8px; margin:8px 0; flex-wrap:wrap; }
+  #fw .btn.go { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  #fw .btn[disabled] { opacity:.45; }
+  #fwbar { height:100%; width:0; background:var(--accent); transition:width .2s; }
+  #fw .file { border-top:1px solid var(--line); padding:10px 0; display:flex; gap:10px; align-items:center; }
+  #fw .file:first-child { border-top:0; }
+  #fw .file .nm { flex:1; word-break:break-all; font-size:14px; }
+  #fw .file .del { flex:none; min-height:36px; padding:4px 12px; }
+  #fwdrop { border:2px dashed var(--line); border-radius:10px; padding:14px; margin:8px 0; text-align:center; transition:border-color .15s, background .15s; }
+  #fwdrop.over { border-color:var(--accent); background:rgba(255,255,255,.05); }
+  #fwdrop .row { justify-content:center; margin:6px 0 0; }
+  #fwmsg { margin-top:8px; font-size:14px; white-space:pre-wrap; }
+  #fwmsg.good { color:#3ecf6e; } #fwmsg.bad { color:#ff7a7a; }
 </style>
 </head>
 <body>
 <header><img src="/logo.png" alt="HDZero"><h1>HDZero Goggle</h1><span id="host"></span><span id="build" class="dim">__BUILD__</span><span id="clockmsg"></span></header>
+<nav id="tabs"><button id="tab-vids" class="on">Videos</button><button id="tab-fw">Firmware</button></nav>
 <main>
+  <section id="fw" hidden>
+    <div class="card">
+      <h2>Send a firmware to the SD card</h2>
+      <p class="dim">Choose the firmware file (<b id="fwpat">...</b>) saved on this phone. It is written in the root of the goggle's SD card; install it afterwards from the goggle's Firmware page.</p>
+      <input type="file" id="fwfile" hidden>
+      <div id="fwdrop">
+        <div class="dim" id="fwdrophint">Drop the firmware file here</div>
+        <div class="row"><button class="btn" id="fwpick">Choose a file</button></div>
+        <div id="fwsel" class="dim"></div>
+      </div>
+      <div class="row"><button class="btn go" id="fwsend" disabled>Send to the SD card</button><button class="btn" id="fwcancel" hidden>Cancel</button></div>
+      <div class="bar" id="fwbarbox" hidden><div id="fwbar"></div></div>
+      <div id="fwmsg"></div>
+    </div>
+    <div class="card">
+      <h2>Firmware files on the SD card</h2>
+      <div class="dim" id="fwfree"></div>
+      <div id="fwlist"></div>
+    </div>
+  </section>
   <section id="vids">
     <div id="player">
       <video id="vidv" controls playsinline></video>
@@ -759,6 +801,140 @@
 })();
 </script>
 
+<script>
+// Tabs, and the Firmware tab: send a firmware file to the goggle's SD card (fw.cgi).
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var pattern = "", file = null, xhr = null, recording = false;
+
+  function show(tab) {
+    var fw = tab === "fw";
+    $("vids").hidden = fw;
+    $("fw").hidden = !fw;
+    $("days").style.display = fw ? "none" : "";
+    document.querySelector("main").style.paddingRight = fw ? "12px" : ""; // no date index on the right here
+    $("tab-vids").className = fw ? "" : "on";
+    $("tab-fw").className = fw ? "on" : "";
+    if (fw) refresh();
+    try { history.replaceState(null, "", fw ? "#firmware" : "#"); } catch (e) {}
+  }
+  $("tab-vids").onclick = function () { show("vids"); };
+  $("tab-fw").onclick = function () { show("fw"); };
+
+  function mb(n) { return (n / 1048576).toFixed(1) + " MB"; }
+  function globToRe(g) { return new RegExp("^" + g.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$"); }
+  function say(txt, cls) { var m = $("fwmsg"); m.textContent = txt || ""; m.className = cls || ""; }
+  function why(j) {
+    if (j.why) return j.why;
+    return { name: "not a firmware name of this goggle", size: "not the size of a firmware file", short: "the transfer was cut", length: "bad length",
+             "POST only": "refused", busy: "another file is being sent", recording: "a recording is running", space: "not enough room",
+             "no SD card": "no SD card" }[j.error] || j.error;
+  }
+
+  function refresh() {
+    var x = new XMLHttpRequest();
+    x.open("GET", "/cgi-bin/fw.cgi?op=list&" + Date.now());
+    x.onload = function () {
+      var j;
+      try { j = JSON.parse(x.responseText); } catch (e) { $("fwfree").textContent = "Could not read the card."; return; }
+      if (j.error) { $("fwfree").textContent = why(j); return; }
+      pattern = j.pattern; recording = !!j.recording;
+      $("fwpat").textContent = j.pattern;
+      $("fwfree").textContent = "Free on the card: " + mb(j.free_kb * 1024) + (recording ? "   (recording: sending is off until it stops)" : "");
+      var box = $("fwlist"); box.textContent = "";
+      if (!j.files.length) { var e = document.createElement("div"); e.className = "dim"; e.textContent = "No firmware file on the card."; box.appendChild(e); }
+      j.files.sort(function (a, b) { return b.t - a.t; }).forEach(function (f) {
+        var row = document.createElement("div"); row.className = "file";
+        var nm = document.createElement("div"); nm.className = "nm";
+        nm.textContent = f.n + "\n" + mb(f.s) + (f.v ? "  -  " + f.v : "  -  (not read)") + (f.t ? "  -  " + new Date(f.t * 1000).toLocaleString() : "");
+        nm.style.whiteSpace = "pre-wrap";
+        var del = document.createElement("button"); del.className = "btn del"; del.textContent = "Delete";
+        del.onclick = function () {
+          if (!confirm("Delete " + f.n + " from the SD card?")) return;
+          var d = new XMLHttpRequest();
+          d.open("POST", "/cgi-bin/fw.cgi?op=del&name=" + encodeURIComponent(f.n));
+          d.onload = function () { refresh(); };
+          d.send();
+        };
+        row.appendChild(nm); row.appendChild(del); box.appendChild(row);
+      });
+      update();
+    };
+    x.onerror = function () { $("fwfree").textContent = "The goggle does not answer."; };
+    x.send();
+  }
+
+  function update() {
+    var ok = file && !recording && globToRe(pattern).test(file.name) && file.size > 1000000 && file.size < 33554432;
+    $("fwsend").disabled = !ok || !!xhr;
+    if (file && !globToRe(pattern).test(file.name)) say("This file is not named " + pattern + ": it is not a firmware for this goggle.", "bad");
+    else if (file && (file.size <= 1000000 || file.size >= 33554432)) say("This file is not the size of a firmware (" + mb(file.size) + ").", "bad");
+    else if (file && !xhr) say("");
+  }
+
+  $("fwpick").onclick = function () { $("fwfile").click(); };
+  function setFile(f) {
+    file = f || null;
+    $("fwsel").textContent = file ? file.name + "  -  " + mb(file.size) : "";
+    say(""); $("fwbarbox").hidden = true;
+    update();
+  }
+  $("fwfile").onchange = function () { setFile(this.files && this.files[0] ? this.files[0] : null); };
+
+  // Drag and drop (computer): drop the file on the frame. A file dropped anywhere else on the Firmware tab
+  // must not make the browser open it in place of the page.
+  (function () {
+    var box = $("fwdrop"), depth = 0;
+    function hasFiles(e) { var t = e.dataTransfer && e.dataTransfer.types; return !!t && Array.prototype.indexOf.call(t, "Files") >= 0; }
+    window.addEventListener("dragover", function (e) { if (hasFiles(e)) e.preventDefault(); });
+    window.addEventListener("drop", function (e) { if (hasFiles(e)) e.preventDefault(); });
+    box.addEventListener("dragenter", function (e) { if (hasFiles(e)) { depth++; box.className = "over"; } });
+    box.addEventListener("dragleave", function () { if (--depth <= 0) { depth = 0; box.className = ""; } });
+    box.addEventListener("drop", function (e) {
+      depth = 0; box.className = "";
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      if (xhr) { say("A file is being sent: wait for it to end.", "bad"); return; }
+      var fl = e.dataTransfer.files;
+      if (!fl || !fl.length) return;
+      setFile(fl[0]);
+      if (fl.length > 1) say("One file at a time: the first one is taken.", "bad");
+    });
+  })();
+
+  $("fwsend").onclick = function () {
+    if (!file || xhr) return;
+    var name = file.name;
+    xhr = new XMLHttpRequest();
+    xhr.open("POST", "/cgi-bin/fw.cgi?op=put&name=" + encodeURIComponent(name));
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    $("fwbarbox").hidden = false; $("fwbar").style.width = "0";
+    $("fwcancel").hidden = false; $("fwsend").disabled = true;
+    say("Sending...");
+    xhr.upload.onprogress = function (e) {
+      if (!e.lengthComputable) return;
+      $("fwbar").style.width = (100 * e.loaded / e.total) + "%";
+      say("Sending... " + mb(e.loaded) + " of " + mb(e.total));
+    };
+    xhr.onload = function () {
+      var j; try { j = JSON.parse(xhr.responseText); } catch (e) { j = { error: "bad answer" }; }
+      xhr = null; $("fwcancel").hidden = true;
+      if (j.ok && j.size === file.size) {
+        $("fwbar").style.width = "100%";
+        say("Sent and checked: " + mb(j.size) + (j.v ? "\n" + j.v : "") + "\nmd5 " + j.md5 + "\nNow install it from the goggle's Firmware page.", "good");
+      } else if (j.ok) say("Sent, but the size on the card (" + j.size + ") is not the file's (" + file.size + "): send it again.", "bad");
+      else say("Not sent: " + why(j), "bad");
+      refresh();
+    };
+    xhr.onerror = function () { xhr = null; $("fwcancel").hidden = true; say("The connection to the goggle was lost.", "bad"); update(); refresh(); };
+    xhr.onabort = function () { xhr = null; $("fwcancel").hidden = true; say("Cancelled.", ""); update(); refresh(); };
+    xhr.send(file);
+  };
+  $("fwcancel").onclick = function () { if (xhr) xhr.abort(); };
+
+  if (location.hash === "#firmware") show("fw");
+})();
+</script>
 <script>
 // Installable web app: a service worker needs a secure context (HTTPS, or an address the browser was told to trust).
 if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js").catch(function () {});

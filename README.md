@@ -214,6 +214,25 @@ What the share does to the goggle:
   fully installed app, and nothing is cached for offline use: the phone must still be on the goggle's WiFi,
   with WiFi Share running, for the app to show anything.
 
+#### Firmware tab (send a firmware from the phone)
+
+The portal has two tabs, **Videos** and **Firmware**. The Firmware tab sends a firmware file from the phone to
+the root of the SD card, where the goggle's Firmware page looks for it: choose the file, **Send to the SD card**,
+and a progress bar follows the transfer. The card then holds the file; it is chosen and installed from the
+goggle's menu as usual (the page does not install anything).
+
+- Only a firmware of the goggle's own kind is taken (`HDZERO_GOGGLE2-*.bin` on a Goggle 2, `HDZERO_GOGGLE-*.bin`
+  on a Goggle, `HDZERO_BOXPRO*.bin` on a Box Pro), 1 to 32 MB, and it must be a goggle firmware archive (an app
+  archive inside): a renamed photo is refused and not kept.
+- The file is written under a hidden name and renamed when it is complete, so an interrupted transfer leaves
+  nothing that the goggle could mistake for a firmware. The page checks the size on the card against the file's,
+  and shows the app, RX and VA versions found inside and the md5.
+- Refused while a recording is running (writing to the card could drop frames), when the card has no room, and
+  while another file is being sent.
+- On a computer the file can be dragged and dropped on the frame of the tab (it is then sent with the same button).
+- The files of that kind already on the card are listed with their versions, and can be deleted.
+- Test: `sh test/fw/test_fw_cgi.sh`.
+
 #### Light copies
 
 A clip above 30 images/s (60 or 90 fps DVR) is too heavy for the WiFi. The goggle then makes a **light
