@@ -132,7 +132,6 @@ static void page_wifi_update_services() {
         unlink(WIFI_DHCP_CFG);
         unlink(WIFI_STA_CFG);
         unlink(WIFI_DNS_CFG);
-        unlink(ROOT_PW_SET);
     }
 
     if ((fp = fopen(WIFI_AP_ON, "w"))) {
@@ -242,17 +241,6 @@ static void page_wifi_update_services() {
         fprintf(fp, "options wlan0 trust-ad\n");
         fclose(fp);
         system_exec("ln -snf /tmp/resolve.conf /etc/resolve.conf");
-    }
-
-    if ((fp = fopen(ROOT_PW_SET, "w"))) {
-        fprintf(fp, "#!/bin/sh\n");
-        fprintf(fp, "printf '%%s\\n' ");
-        str_write_shell_arg(fp, g_setting.wifi.root_pw);
-        fprintf(fp, " ");
-        str_write_shell_arg(fp, g_setting.wifi.root_pw);
-        fprintf(fp, " | passwd\n");
-        fclose(fp);
-        system_exec("chmod +x " ROOT_PW_SET "; " ROOT_PW_SET);
     }
 }
 

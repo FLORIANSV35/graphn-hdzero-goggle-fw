@@ -29,7 +29,6 @@ extern "C" {
 #define WIFI_DHCP_CFG "/tmp/udhcpd.conf"
 #define WIFI_STA_CFG  "/tmp/wpa_supplicant.conf"
 #define WIFI_DNS_CFG  "/tmp/resolv.conf"
-#define ROOT_PW_SET   "/tmp/root_pw_set.sh"
 
 #define FC_OSD_LOCAL_PATH  "/mnt/app/resource/OSD/FC/"
 #define FC_OSD_SDCARD_PATH "/mnt/extsd/resource/OSD/FC/"
