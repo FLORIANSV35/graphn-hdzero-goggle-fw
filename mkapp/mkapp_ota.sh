@@ -13,6 +13,8 @@ function get_app_version() {
     local mm=$(date +%m)
     local nn=$(printf "%02d" "$(git log --since="$(date +%Y-%m-01) 00:00" --oneline | wc -l)")
     local base_version="${yy}.${mm}.${nn}-graphn"
+    # a name for a test build: VERSION_SUFFIX=test1 gives 26.12.18-graphn-test1
+    [ -n "$VERSION_SUFFIX" ] && base_version="${base_version}-${VERSION_SUFFIX}"
 
     # check if we are on a tag
     git describe --exact-match --tags HEAD > /dev/null 2>&1
