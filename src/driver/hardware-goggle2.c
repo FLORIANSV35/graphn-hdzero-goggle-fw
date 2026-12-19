@@ -823,9 +823,17 @@ void AV_Mode_Switch(int is_pal) {
     }
 }
 
-#define AV_SETTLE_MS 12000 // after entering analog in PAL: no PAL->NTSC switch yet
+#define AV_SETTLE_MS   12000 // after entering analog in PAL: no PAL->NTSC switch yet
+#define AV_REMEMBER_MS 20000 // locked this long on a standard before it is remembered for the next start
+// After entering analog or changing the standard the decoder sometimes does not lock until the next
+// change (seen with a Rapidfire going from its PAL menu back to NTSC). If it has not locked 3 s after,
+// its soft reset is given again, every 3 s, for 20 s after the entry or the change.
+#define AV_RELOCK_MS        3000
+#define AV_RELOCK_WINDOW_MS 20000
 
-static int64_t av_entry_ms = 0; // set by Source_AV
+static int64_t av_entry_ms = 0;   // set by Source_AV
+static int64_t av_event_ms = 0;   // last entry into analog or change of standard
+static int64_t av_relock_ms = 0;  // last entry, change or soft reset retry
 
 static int64_t now_ms(void) {
     struct timespec ts;
@@ -836,6 +844,7 @@ static int64_t now_ms(void) {
 void Source_AV(bool is_av_in) {
     pthread_mutex_lock(&hardware_mutex);
     av_entry_ms = now_ms();
+    av_event_ms = av_relock_ms = av_entry_ms;
     screen.display(0);
     I2C_Write(ADDR_FPGA, 0x8C, 0x00);
 
@@ -882,6 +891,7 @@ int AV_in_detect() // return = 1: vtmg to V536 changed
 {
     static int det_last = -1;
     static int det_cnt = 0, det2_cnt = 0;
+    static int64_t locked_since_ms = 0; // when the decoder locked on the current standard, 0 = not locked
     int rdat, det;
     int ret = 0;
 
@@ -952,6 +962,7 @@ int AV_in_detect() // return = 1: vtmg to V536 changed
             AV_Mode_Switch(g_hw_stat.av_pal_w);
 
             g_hw_stat.av_valid[g_hw_stat.is_av_in] = 0;
+            av_event_ms = av_relock_ms = now_ms();
             ret = 1;
 
             LOGI("AV_in_detect -- switch: av_pal = %d,  rdat = %02x\n", g_hw_stat.av_pal_w, rdat);
@@ -964,6 +975,20 @@ int AV_in_detect() // return = 1: vtmg to V536 changed
             vloss |= ((rdat & 0x6a) == 0); // vloss = 0 if no signal ???
 
             // LOGI("rdat=%x, state=%d, dcnt2=%d", rdat,g_hw_stat.av_valid[g_hw_stat.is_av_in],det2_cnt);
+
+            if (g_hw_stat.av_valid[g_hw_stat.is_av_in] != 2)
+                locked_since_ms = 0;
+
+            // Not locked a few seconds after the entry or a change of standard: restart the decoder's
+            // lock with its soft reset (what a second change of standard did by accident). Not while
+            // recording.
+            int64_t const t_now = now_ms();
+            if (g_hw_stat.av_valid[g_hw_stat.is_av_in] != 2 && !dvr_busy &&
+                t_now - av_event_ms < AV_RELOCK_WINDOW_MS && t_now - av_relock_ms >= AV_RELOCK_MS) {
+                av_relock_ms = t_now;
+                TP2825_Switch_Mode(g_hw_stat.av_pal_w);
+                LOGI("AV_in_detect -- no lock yet, decoder restarted (av_pal = %d, rdat = %02x)", g_hw_stat.av_pal_w, rdat);
+            }
 
             switch (g_hw_stat.av_valid[g_hw_stat.is_av_in]) {
             case 0: // video loss
@@ -987,18 +1012,29 @@ int AV_in_detect() // return = 1: vtmg to V536 changed
                         // standard is now confirmed for this session, and is
                         // remembered (also across reboots) as the one to start
                         // the analog source in next time.
+                        // The standard is confirmed for this session (the DVR may start right
+                        // away), but it is NOT remembered yet: see AV_REMEMBER_MS below.
                         g_hw_stat.analog_format_detected = 1;
-                        if (g_setting.source.analog_format != g_hw_stat.av_pal_w) {
-                            g_setting.source.analog_format = g_hw_stat.av_pal_w;
-                            ini_putl("source", "analog_format", g_setting.source.analog_format, SETTING_INI);
-                            LOGI("analog format remembered: %s", g_hw_stat.av_pal_w ? "PAL" : "NTSC");
-                        }
                     }
                 } else
                     det2_cnt = 0;
                 break;
 
             case 2: // locked
+                // A standard is remembered (also across reboots, to start the analog source in it
+                // next time) only after the decoder stayed locked on it for a while. A module that
+                // shows its own menu in the other standard (a Rapidfire's menu is PAL over an NTSC
+                // picture) used to get that standard remembered at once, and the next start then
+                // began in PAL on an NTSC picture: no lock, a green line, for the whole PAL settle time.
+                if (locked_since_ms == 0)
+                    locked_since_ms = now_ms();
+                else if (now_ms() - locked_since_ms >= AV_REMEMBER_MS &&
+                         g_setting.source.analog_format != g_hw_stat.av_pal_w) {
+                    g_setting.source.analog_format = g_hw_stat.av_pal_w;
+                    ini_putl("source", "analog_format", g_setting.source.analog_format, SETTING_INI);
+                    LOGI("analog format remembered: %s", g_hw_stat.av_pal_w ? "PAL" : "NTSC");
+                }
+
                 if (vloss) {
                     det2_cnt = 0;
                     g_hw_stat.av_valid[g_hw_stat.is_av_in] = 0;
@@ -1011,6 +1047,13 @@ int AV_in_detect() // return = 1: vtmg to V536 changed
                 } else
                     det2_cnt = 0;
                 break;
+            }
+
+            static int last_valid = -1;
+            int const cur_valid = g_hw_stat.av_valid[g_hw_stat.is_av_in];
+            if (cur_valid != last_valid) {
+                LOGI("analog lock: %d -> %d (0 lost, 1 search, 2 locked), rdat = %02x", last_valid, cur_valid, rdat);
+                last_valid = cur_valid;
             }
         }
     }
