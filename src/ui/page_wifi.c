@@ -507,6 +507,7 @@ static int page_wifi_get_current_page_max() {
 }
 
 static void page_wifi_show_networks();
+static void page_wifi_update_set_status(const char *text);
 
 /**
  * Update UI to reflect current wifi page options.
@@ -735,6 +736,26 @@ static void page_wifi_update_dirty_flag() {
 #define WIFI_SCAN_ON  "/tmp/wlan_scan.sh"
 #define WIFI_SCAN_CFG "/tmp/wpa_scan.conf"
 
+/**
+ * A network name made to fit a label: at most max characters (a UTF-8 character is never cut), "~" after a cut,
+ * and no '#' (the labels take it for a colour code).
+ */
+static void page_wifi_short_name(char *out, size_t size, const char *ssid, int max) {
+    size_t o = 0;
+    int chars = 0;
+    for (const char *c = ssid; *c && o + 5 < size; c++) {
+        if (((unsigned char)*c & 0xC0) != 0x80) { // first byte of a character
+            if (chars == max) {
+                out[o++] = '~';
+                break;
+            }
+            chars++;
+        }
+        out[o++] = *c == '#' ? '?' : *c;
+    }
+    out[o] = '\0';
+}
+
 static void page_wifi_set_status(const char *text) {
     lv_label_set_text(page_wifi.page_3.status, text);
 }
@@ -947,8 +968,7 @@ static void page_wifi_poll_update() {
         snprintf(buf, sizeof(buf), "%s (%s)", _lang("Up to date"), a1);
         p->updating = false;
     } else if (!strcmp(line, "available") && a1 && a3) {
-        snprintf(buf, sizeof(buf), "#FFFF00 %s %s# (%.1f MB): %s", _lang("New version"), a1, atof(a3) / 1048576.0,
-                 _lang("click to download"));
+        snprintf(buf, sizeof(buf), "#FFFF00 %s# (%.1f MB): %s", a1, atof(a3) / 1048576.0, _lang("click to download"));
         p->available = true;
         p->updating = false;
     } else if (!strcmp(line, "ready") && a1) {
@@ -1031,20 +1051,24 @@ static void page_wifi_refresh_networks_info(uint32_t delta_ms) {
         page_wifi_join_hint(hint, sizeof(hint));
         bool wrong_key = strcmp(hint, "wrong password") == 0;
         if (address && g_setting.wifi.enable && g_setting.wifi.mode == WIFI_MODE_STA) {
-            snprintf(line, sizeof(line), "#00FF00 %s %s#  %s", _lang("Connected:"), ssid, address);
+            snprintf(line, sizeof(line), "#00FF00 %s#  %s", _lang("Connected"), address);
             p->joining = false;
         } else if (wrong_key || p->join_ms > 40000) {
             // the reason when wpa_supplicant gave one; the details go to the SD card
             snprintf(line, sizeof(line), "#FF0000 %s: %s#", _lang("Not joined"),
-                     hint[0] ? hint : _lang("check the password and the range"));
+                     hint[0] ? hint : _lang("check the password"));
             p->joining = false;
             page_wifi_write_join_report(ssid);
         } else {
             // what wpa_supplicant is doing: scanning, associating, 4WAY_HANDSHAKE (the password is checked), COMPLETED (waiting for an address)
-            if (wifi_ctrl_state(st, sizeof(st)))
-                snprintf(line, sizeof(line), "%s %s... %s%s%s", _lang("Joining"), ssid, st, hint[0] ? " - " : "", hint);
+            char shown[40];
+            page_wifi_short_name(shown, sizeof(shown), ssid, 14);
+            if (hint[0])
+                snprintf(line, sizeof(line), "%s... %s", _lang("Joining"), hint);
+            else if (wifi_ctrl_state(st, sizeof(st)))
+                snprintf(line, sizeof(line), "%s %s... %s", _lang("Joining"), shown, st);
             else
-                snprintf(line, sizeof(line), "%s %s...", _lang("Joining"), ssid);
+                snprintf(line, sizeof(line), "%s %s...", _lang("Joining"), shown);
         }
         if (p->join_ms % 5000 == 0 || !p->joining)
             LOGI("wifi join: '%s' %ds address=%s", ssid, (int)(p->join_ms / 1000), address ? address : "none");
@@ -1092,8 +1116,9 @@ static void page_wifi_on_click_networks(int sel) {
     }
     p->pending = *ap;
     p->entering_pw = true;
-    char buf[WIFI_SSID_MAX + 32];
-    snprintf(buf, sizeof(buf), "%s %s", _lang("Password of"), ap->ssid);
+    char buf[WIFI_SSID_MAX + 32], shown[40];
+    page_wifi_short_name(shown, sizeof(shown), ap->ssid, 20);
+    snprintf(buf, sizeof(buf), "%s %s", _lang("Password of"), shown);
     page_wifi_set_status(buf);
     keyboard_clear_text();
     keyboard_open();
@@ -1212,6 +1237,14 @@ static void page_wifi_create_page_3(lv_obj_t *parent) {
         page_wifi.page_3.info[i] = create_label_item(parent, "", 4, 3 + i, 2);
     }
     page_wifi.page_3.live = create_label_item(parent, "", 1, 8, 5);
+    // texts that do not fit end with "..." instead of scrolling over the next column
+    lv_label_set_long_mode(page_wifi.page_3.status, LV_LABEL_LONG_DOT);
+    lv_label_set_long_mode(page_wifi.page_3.update_status, LV_LABEL_LONG_DOT);
+    lv_label_set_long_mode(page_wifi.page_3.live, LV_LABEL_LONG_DOT);
+    for (int i = 0; i < NET_ROWS; i++) {
+        lv_label_set_long_mode(page_wifi.page_3.name[i], LV_LABEL_LONG_DOT);
+        lv_label_set_long_mode(page_wifi.page_3.info[i], LV_LABEL_LONG_DOT);
+    }
     page_wifi.page_3.row_count = 3 + NET_ROWS;
 }
 

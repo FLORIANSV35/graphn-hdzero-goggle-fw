@@ -296,7 +296,7 @@ void wifi_join_hint(const char *text, char *out, size_t size) {
         break;
     case 2: {
         const char *sc = strstr(best, "status_code=");
-        snprintf(out, size, "refused by the router (code %d)", sc ? atoi(sc + 12) : 0);
+        snprintf(out, size, "router refused (code %d)", sc ? atoi(sc + 12) : 0);
         break;
     }
     case 3:
@@ -306,7 +306,7 @@ void wifi_join_hint(const char *text, char *out, size_t size) {
         snprintf(out, size, "authentication refused");
         break;
     case 5:
-        snprintf(out, size, "connected, waiting for an address");
+        snprintf(out, size, "waiting for an address");
         break;
     }
 }

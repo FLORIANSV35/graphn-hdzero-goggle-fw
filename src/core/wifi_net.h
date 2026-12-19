@@ -68,7 +68,7 @@ int wifi_ctrl_query(const char *cmd, char *reply, size_t size);
 
 /**
  * What wpa_supplicant said (its output, kept in a file) boiled down to a short reason: "wrong password", "network not
- * found", "refused by the router (N)"... or "" if nothing explains it. Exposed for the tests.
+ * found", "router refused (N)"... or "" if nothing explains it. Exposed for the tests.
  */
 void wifi_join_hint(const char *wpa_output, char *out, size_t size);
 

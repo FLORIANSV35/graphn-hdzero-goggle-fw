@@ -141,12 +141,12 @@ static void test_hint(void) {
     wifi_join_hint("wlan0: WPA: 4-Way Handshake failed - pre-shared key may be incorrect\n", h, sizeof(h));
     CHECK(strcmp(h, "wrong password") == 0);
     wifi_join_hint("wlan0: CTRL-EVENT-ASSOC-REJECT bssid=aa status_code=17\n", h, sizeof(h));
-    CHECK(strcmp(h, "refused by the router (code 17)") == 0);
+    CHECK(strcmp(h, "router refused (code 17)") == 0);
     wifi_join_hint("CTRL-EVENT-NETWORK-NOT-FOUND\n", h, sizeof(h));
     CHECK(strcmp(h, "network not found") == 0);
     // the last event wins: it failed, then it connected
     wifi_join_hint("pre-shared key may be incorrect\nwlan0: CTRL-EVENT-CONNECTED - Connection to aa completed\n", h, sizeof(h));
-    CHECK(strcmp(h, "connected, waiting for an address") == 0);
+    CHECK(strcmp(h, "waiting for an address") == 0);
     wifi_join_hint("CTRL-EVENT-CONNECTED\nwlan0: WPA: 4-Way Handshake failed - pre-shared key may be incorrect\n", h, sizeof(h));
     CHECK(strcmp(h, "wrong password") == 0);
 }
