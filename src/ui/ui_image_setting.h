@@ -10,7 +10,14 @@ extern "C" {
 #include "core/settings.h"
 
 #define IMS_CANVAS_WIDTH  430
+#if defined(HDZGOGGLE2)
+// one more row: the analog sharpness (TP2825 register 0x12)
+#define IMS_CANVAS_HEIGHT 215
+#define IMS_ITEM_COUNT    9
+#else
 #define IMS_CANVAS_HEIGHT 190
+#define IMS_ITEM_COUNT    8
+#endif
 #define SLIDER_XSTART     170
 #define SLIDER_XEND       350
 #define SLIDER_WIDTH      5
@@ -21,7 +28,6 @@ extern "C" {
 #define LIGHT_WHITE lv_color_make(254, 254, 254)
 #define LIGHT_GREEN lv_color_make(0, 255, 0)
 
-#define IMS_ITEM_COUNT 8
 
 typedef struct {
     int16_t x; // start pos

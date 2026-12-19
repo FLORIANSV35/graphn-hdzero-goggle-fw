@@ -148,6 +148,10 @@ typedef struct {
     uint8_t brightness;
     uint8_t saturation;
     uint8_t contrast;
+    // Goggle 2, analog only: TP2825 register 0x12 (sharpness). Left alone (the chip's own value) until the
+    // user moves the slider in the image settings.
+    uint8_t sharpness;
+    bool sharpness_set;
 } setting_image_video_t;
 
 typedef struct {

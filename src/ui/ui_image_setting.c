@@ -12,6 +12,7 @@
 #include "core/common.hh"
 #include "core/osd.h"
 #include "driver/hardware.h"
+#include "driver/i2c.h"
 #include "driver/screen.h"
 #include "lang/language.h"
 #include "ui/page_common.h"
@@ -39,10 +40,21 @@ enum {
     IMS_BRIGHTNESS,
     IMS_SATURATION,
     IMS_CONTRAST,
+#if defined(HDZGOGGLE2)
+    IMS_SHARPNESS, // analog only
+#endif
     IMS_AUTO_OFF,
     IMS_BACK,
     IMS_RESET,
 };
+
+#if defined(HDZGOGGLE2)
+#define IMS_ROW_EXTRA 25 // the sharpness row sits above Panel Auto Off
+#define TP2825_REG_SHARPNESS 0x12
+static bool ims_sharp_touched; // the slider was moved since this page was opened
+#else
+#define IMS_ROW_EXTRA 0
+#endif
 
 static const char *ims_source_name(setting_image_source_t source) {
     switch (source) {
@@ -107,8 +119,22 @@ static void ims_page_init(setting_image_source_t source) {
     ims_page.items[IMS_CONTRAST].value = video->contrast;
     ims_page.items[IMS_CONTRAST].state = 0;
 
+#if defined(HDZGOGGLE2)
+    ims_page.items[IMS_SHARPNESS].x = x;
+    ims_page.items[IMS_SHARPNESS].y = y + 125;
+    ims_page.items[IMS_SHARPNESS].type = 1;
+    snprintf(buf, sizeof(buf), "%s:", _lang("Sharpness"));
+    strcpy(ims_page.items[IMS_SHARPNESS].title, buf);
+    ims_page.items[IMS_SHARPNESS].range[0] = 0;
+    ims_page.items[IMS_SHARPNESS].range[1] = 255;
+    // the value the chip has now, unless one was saved
+    ims_page.items[IMS_SHARPNESS].value = video->sharpness_set ? video->sharpness : I2C_Read(ADDR_TP2825, TP2825_REG_SHARPNESS);
+    ims_page.items[IMS_SHARPNESS].state = 0;
+    ims_sharp_touched = false;
+#endif
+
     ims_page.items[IMS_AUTO_OFF].x = x;
-    ims_page.items[IMS_AUTO_OFF].y = y + 125;
+    ims_page.items[IMS_AUTO_OFF].y = y + 125 + IMS_ROW_EXTRA;
     ims_page.items[IMS_AUTO_OFF].type = 1;
     snprintf(buf, sizeof(buf), "Panel %s:", _lang("Auto Off"));
     strcpy(ims_page.items[IMS_AUTO_OFF].title, buf);
@@ -118,14 +144,14 @@ static void ims_page_init(setting_image_source_t source) {
     ims_page.items[IMS_AUTO_OFF].state = 0;
 
     ims_page.items[IMS_BACK].x = x;
-    ims_page.items[IMS_BACK].y = y + 150;
+    ims_page.items[IMS_BACK].y = y + 150 + IMS_ROW_EXTRA;
     ims_page.items[IMS_BACK].type = 0;
     snprintf(buf, sizeof(buf), "< %s", _lang("Back"));
     strcpy(ims_page.items[IMS_BACK].title, buf);
     ims_page.items[IMS_BACK].state = 0;
 
     ims_page.items[IMS_RESET].x = x + 200;
-    ims_page.items[IMS_RESET].y = y + 150;
+    ims_page.items[IMS_RESET].y = y + 150 + IMS_ROW_EXTRA;
     ims_page.items[IMS_RESET].type = 0;
     snprintf(buf, sizeof(buf), "%s", _lang("Reset All"));
     strcpy(ims_page.items[IMS_RESET].title, buf);
@@ -147,8 +173,21 @@ static void ims_draw_loading_status(int16_t x, int16_t y) {
     lv_canvas_draw_text(canvas_ims, x, y, 200, &status_dsc, "Loading...");
 }
 
+// the sharpness row only exists for the analog source
+static bool ims_item_enabled(uint8_t index) {
+#if defined(HDZGOGGLE2)
+    if (index == IMS_SHARPNESS)
+        return ims_source == SETTING_IMAGE_SOURCE_ANALOG;
+#endif
+    (void)index;
+    return true;
+}
+
 static void show_ims_slider(uint8_t index) {
     ims_slider_t *p_slider = &ims_page.items[index];
+
+    if (!ims_item_enabled(index))
+        return;
 
     char buf[32];
     lv_point_t points[2];
@@ -224,6 +263,10 @@ void image_settings_apply(setting_image_source_t source) {
     Set_Brightness(video->brightness);
     Set_Saturation(video->saturation);
     Set_Contrast(video->contrast);
+#if defined(HDZGOGGLE2)
+    if (source == SETTING_IMAGE_SOURCE_ANALOG && video->sharpness_set)
+        I2C_Write(ADDR_TP2825, TP2825_REG_SHARPNESS, video->sharpness);
+#endif
 }
 
 void ims_set_source(setting_image_source_t source) {
@@ -262,6 +305,10 @@ static void save_image_source(setting_image_source_t source, const setting_image
     ini_putl("image", key, video->saturation, SETTING_INI);
     snprintf(key, sizeof(key), "%scontrast", prefix);
     ini_putl("image", key, video->contrast, SETTING_INI);
+    if (source == SETTING_IMAGE_SOURCE_ANALOG) {
+        snprintf(key, sizeof(key), "%ssharpness", prefix);
+        ini_putl("image", key, video->sharpness_set ? video->sharpness : -1, SETTING_INI);
+    }
 
     // Keep the legacy values current for older firmware versions.
     ini_putl("image", "brightness", video->brightness, SETTING_INI);
@@ -339,6 +386,12 @@ void ims_save() {
     video->brightness = ims_page.items[IMS_BRIGHTNESS].value;
     video->saturation = ims_page.items[IMS_SATURATION].value;
     video->contrast = ims_page.items[IMS_CONTRAST].value;
+#if defined(HDZGOGGLE2)
+    if (ims_source == SETTING_IMAGE_SOURCE_ANALOG && ims_sharp_touched) {
+        video->sharpness = ims_page.items[IMS_SHARPNESS].value;
+        video->sharpness_set = true;
+    }
+#endif
     save_image_source(ims_source, video);
     image_settings_apply(ims_source);
 
@@ -387,18 +440,22 @@ uint8_t ims_key(uint8_t key) {
         switch (key) {
         case DIAL_KEY_UP:
             ims_page.items[ims_page.selection].state = 0;
-            ims_page.selection++;
-            if (ims_page.selection == IMS_ITEM_COUNT)
-                ims_page.selection = 0;
+            do {
+                ims_page.selection++;
+                if (ims_page.selection == IMS_ITEM_COUNT)
+                    ims_page.selection = 0;
+            } while (!ims_item_enabled(ims_page.selection));
             ims_page.items[ims_page.selection].state = 1;
             break;
 
         case DIAL_KEY_DOWN:
             ims_page.items[ims_page.selection].state = 0;
-            if (ims_page.selection == 0)
-                ims_page.selection = IMS_ITEM_COUNT - 1;
-            else
-                ims_page.selection--;
+            do {
+                if (ims_page.selection == 0)
+                    ims_page.selection = IMS_ITEM_COUNT - 1;
+                else
+                    ims_page.selection--;
+            } while (!ims_item_enabled(ims_page.selection));
             ims_page.items[ims_page.selection].state = 1;
             break;
 
@@ -418,6 +475,9 @@ uint8_t ims_key(uint8_t key) {
                 ims_page.items[IMS_SATURATION].value = settings_image_video_defaults(ims_source)->saturation;
                 ims_page.items[IMS_CONTRAST].value = settings_image_video_defaults(ims_source)->contrast;
                 ims_page.items[IMS_AUTO_OFF].value = g_setting_defaults.image.auto_off;
+#if defined(HDZGOGGLE2)
+                ims_sharp_touched = false; // back to "not set": the chip keeps its own value from the next start of the analog input
+#endif
                 ims_save();
             } else {
                 ims_page.items[ims_page.selection].state = 2;
@@ -453,11 +513,22 @@ uint8_t ims_key(uint8_t key) {
             return ret;
         }
 
+        int16_t stp = 1;
+#if defined(HDZGOGGLE2)
+        if (ims_page.selection == IMS_SHARPNESS) { // 256 values: bigger steps when the dial is turned fast
+            static uint32_t sharp_tick;
+            uint32_t dt = lv_tick_elaps(sharp_tick);
+            sharp_tick = lv_tick_get();
+            stp = dt <= 30 ? 8 : (dt <= 80 ? 3 : 1);
+        }
+#endif
         switch (key) {
         case DIAL_KEY_DOWN:
             value = ims_page.items[ims_page.selection].value;
             if (value != ims_page.items[ims_page.selection].range[1]) {
-                value++;
+                value += stp;
+                if (value > ims_page.items[ims_page.selection].range[1])
+                    value = ims_page.items[ims_page.selection].range[1];
                 ims_page.items[ims_page.selection].value = value;
             }
             break;
@@ -465,7 +536,9 @@ uint8_t ims_key(uint8_t key) {
         case DIAL_KEY_UP:
             value = ims_page.items[ims_page.selection].value;
             if (value != ims_page.items[ims_page.selection].range[0]) {
-                value--;
+                value -= stp;
+                if (value < ims_page.items[ims_page.selection].range[0])
+                    value = ims_page.items[ims_page.selection].range[0];
                 ims_page.items[ims_page.selection].value = value;
             }
             break;
@@ -496,6 +569,15 @@ uint8_t ims_key(uint8_t key) {
         case IMS_CONTRAST:
             Set_Contrast(value);
             break;
+
+#if defined(HDZGOGGLE2)
+        case IMS_SHARPNESS:
+            if (key != DIAL_KEY_CLICK) {
+                I2C_Write(ADDR_TP2825, TP2825_REG_SHARPNESS, value);
+                ims_sharp_touched = true;
+            }
+            break;
+#endif
 
         case IMS_AUTO_OFF:
             g_setting.image.auto_off = ims_page.items[IMS_AUTO_OFF].value;

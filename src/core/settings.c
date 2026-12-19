@@ -619,6 +619,11 @@ void settings_load(void) {
     g_setting.image.analog.brightness = ini_getl("image", "analog_brightness", brightness, SETTING_INI);
     g_setting.image.analog.saturation = ini_getl("image", "analog_saturation", saturation, SETTING_INI);
     g_setting.image.analog.contrast = ini_getl("image", "analog_contrast", contrast, SETTING_INI);
+    {
+        long sharp = ini_getl("image", "analog_sharpness", -1, SETTING_INI); // -1: not set, the chip keeps its own value
+        g_setting.image.analog.sharpness_set = (sharp >= 0 && sharp <= 255);
+        g_setting.image.analog.sharpness = g_setting.image.analog.sharpness_set ? (uint8_t)sharp : 0;
+    }
     g_setting.image.hdzero.brightness = ini_getl("image", "hdzero_brightness", brightness, SETTING_INI);
     g_setting.image.hdzero.saturation = ini_getl("image", "hdzero_saturation", saturation, SETTING_INI);
     g_setting.image.hdzero.contrast = ini_getl("image", "hdzero_contrast", contrast, SETTING_INI);
