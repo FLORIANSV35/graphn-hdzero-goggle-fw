@@ -207,6 +207,13 @@ What the share does to the goggle:
 - **MP4** (on `.ts` clips) converts without playing, so that the clip can then be downloaded; the arrow
   button downloads the original file. A triple beep on the goggle ends a conversion.
 - The page's header shows the firmware version and a build stamp, to check which version is served.
+- **Web app**: the page can be added to a phone's home screen and then opens full screen, with its own icon
+  (manifest, icons and `apple-mobile-web-app-*` tags; the icons come from `utilities/gen_pwa_icons.py`).
+  On an iPhone: Share > Add to Home Screen. On Android: the browser menu > Add to Home screen. The portal is
+  plain HTTP (a goggle has no certificate a phone would trust), so Android Chrome makes a shortcut rather than a
+  fully installed app, and nothing is cached for offline use: the phone must still be on the goggle's WiFi,
+  with WiFi Share running, for the app to show anything.
+
 #### Light copies
 
 A clip above 30 images/s (60 or 90 fps DVR) is too heavy for the WiFi. The goggle then makes a **light

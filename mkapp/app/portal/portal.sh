@@ -43,6 +43,10 @@ start)
     ln -s $WWW/index.html $ROOT/index.html
     ln -s $WWW/logo.png $ROOT/logo.png
     ln -s $WWW/debug.html $ROOT/debug.html
+    # the web app: a phone can add the page to its home screen (manifest + icons)
+    for f in manifest.webmanifest sw.js apple-touch-icon.png icon-192.png icon-512.png icon-maskable-512.png; do
+        ln -s $WWW/$f $ROOT/$f
+    done
     ln -s $WWW/cgi-bin $ROOT/cgi-bin
     ln -s $DVR $ROOT/dvr
 
@@ -52,6 +56,7 @@ start)
 .mp4:video/mp4
 .json:application/json
 .js:application/javascript
+.webmanifest:application/manifest+json
 EOC
 
     $HTTPD -h $ROOT -c $ROOT/httpd.conf -p 80

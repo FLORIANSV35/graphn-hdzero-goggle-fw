@@ -2,18 +2,25 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <title>HDZero Goggle</title>
 <link rel="icon" href="/logo.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="theme-color" content="#0e0f12">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="HDZero">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <style>
   :root { --bg:#0e0f12; --panel:#181a1f; --line:#2a2d35; --text:#ecedf0; --dim:#8c909c; --accent:#e51000; --star:#ffc83c; color-scheme:dark; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html { -webkit-text-size-adjust:100%; }
   body { margin:0; background:var(--bg); color:var(--text); font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
          padding-left:env(safe-area-inset-left); padding-right:env(safe-area-inset-right); padding-bottom:env(safe-area-inset-bottom); }
-  header { padding:10px 16px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:12px; }
+  header { padding:calc(10px + env(safe-area-inset-top)) 16px 10px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:12px; }
   header img { height:34px; width:auto; display:block; }
   h1 { margin:0; font-size:19px; }
   header span { color:var(--dim); font-size:13px; }
@@ -22,7 +29,7 @@
   .dim { color:var(--dim); font-size:14px; }
 
   /* player: stays at the top while the list scrolls underneath */
-  #player { display:none; position:sticky; top:0; z-index:5; background:var(--bg); padding:8px 0 10px; margin:0 -58px 0 -12px; padding-left:12px; padding-right:58px; border-bottom:1px solid var(--line); }
+  #player { display:none; position:sticky; top:0; z-index:5; background:var(--bg); padding:calc(8px + env(safe-area-inset-top)) 0 10px; margin:0 -58px 0 -12px; padding-left:12px; padding-right:58px; border-bottom:1px solid var(--line); }
   #player.on { display:block; }
   video { width:100%; max-height:48vh; background:#000; border-radius:10px; aspect-ratio:16/9; display:block; }
   .bar { height:8px; border-radius:4px; background:#2a2d35; overflow:hidden; margin-top:8px; }
@@ -750,6 +757,11 @@
   syncClock(false);
   loadList();
 })();
+</script>
+
+<script>
+// Installable web app: a service worker needs a secure context (HTTPS, or an address the browser was told to trust).
+if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js").catch(function () {});
 </script>
 </body>
 </html>
