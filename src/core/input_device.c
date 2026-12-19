@@ -54,6 +54,7 @@
 #include "ui/ui_image_setting.h"
 #include "ui/ui_main_menu.h"
 #include "ui/ui_osd_element_pos.h"
+#include "ui/ui_vchip.h"
 #include "ui/ui_porting.h"
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -646,6 +647,9 @@ void btn_press(void) // long press left key
     } else if (g_app_state == APP_STATE_OSD_ELEMENT_PREV) {
         ui_osd_element_pos_cancel_and_hide();
         app_switch_to_menu();
+    } else if (g_app_state == APP_STATE_VCHIP) {
+        ui_vchip_close();
+        app_switch_to_menu();
     } else if (g_app_state == APP_STATE_PLAYBACK) {
         pb_key(DIAL_KEY_PRESS);
     } else if (g_app_state == APP_STATE_SLEEP) {
@@ -687,6 +691,12 @@ void btn_click(void) // short press enter key
     } else if (g_app_state == APP_STATE_OSD_ELEMENT_PREV) {
         pthread_mutex_lock(&lvgl_mutex);
         if (ui_osd_element_pos_handle_input(DIAL_KEY_CLICK))
+            app_switch_to_menu();
+        pthread_mutex_unlock(&lvgl_mutex);
+        return;
+    } else if (g_app_state == APP_STATE_VCHIP) {
+        pthread_mutex_lock(&lvgl_mutex);
+        if (ui_vchip_handle_input(DIAL_KEY_CLICK))
             app_switch_to_menu();
         pthread_mutex_unlock(&lvgl_mutex);
         return;
@@ -822,6 +832,8 @@ void roller_up(void) {
         ims_key(DIAL_KEY_UP);
     } else if (g_app_state == APP_STATE_OSD_ELEMENT_PREV) {
         ui_osd_element_pos_handle_input(DIAL_KEY_UP);
+    } else if (g_app_state == APP_STATE_VCHIP) {
+        ui_vchip_handle_input(DIAL_KEY_UP);
     } else if (g_app_state == APP_STATE_SLEEP) {
         wake_up();
     }
@@ -856,6 +868,8 @@ void roller_down(void) {
         ims_key(DIAL_KEY_DOWN);
     } else if (g_app_state == APP_STATE_OSD_ELEMENT_PREV) {
         ui_osd_element_pos_handle_input(DIAL_KEY_DOWN);
+    } else if (g_app_state == APP_STATE_VCHIP) {
+        ui_vchip_handle_input(DIAL_KEY_DOWN);
     } else if (g_app_state == APP_STATE_SLEEP) {
         wake_up();
     }

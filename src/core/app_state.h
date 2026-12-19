@@ -28,6 +28,9 @@ typedef enum {
     // WiFi configuration page
     APP_STATE_WIFI = 13,
 
+    // the video chip registers menu, drawn over the live picture
+    APP_STATE_VCHIP = 14,
+
     APP_STATE_USER_INPUT_DISABLED = 20,
 
     APP_STATE_SLEEP = 30,

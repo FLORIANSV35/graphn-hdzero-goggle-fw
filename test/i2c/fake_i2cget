@@ -1,0 +1,8 @@
+#!/bin/sh
+# stand-in for i2cget: i2cget -y BUS ADDR REG. The registers are files in $FAKE_I2C_DIR/ADDR/.
+[ "$2" = 2 ] || exit 1
+d="$FAKE_I2C_DIR/$3"; r=$(printf '%d' "$4" 2>/dev/null) || exit 1
+[ "$r" -ge 0 ] && [ "$r" -le 255 ] || exit 1
+[ -f "$d/$r" ] || { printf '0x00\n'; exit 0; }
+[ -e "$d/dead" ] && exit 1
+printf '0x%02x\n' "$(cat "$d/$r")"

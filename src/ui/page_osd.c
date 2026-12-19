@@ -14,6 +14,7 @@
 #include "lang/language.h"
 #include "page_common.h"
 #include "ui/ui_osd_element_pos.h"
+#include "ui/ui_vchip.h"
 #include "ui/ui_porting.h"
 #include "ui/ui_style.h"
 #include "util/math.h"
@@ -23,6 +24,7 @@ enum {
     ROW_OSD_MODE,
     ROW_OSD_STARTUP_VISIBILITY,
     ROW_ADJUST_OSD_ELEMENTS,
+    ROW_VIDEO_CHIPS,
     ROW_BACK,
 
     ROW_COUNT,
@@ -63,6 +65,13 @@ static lv_obj_t *page_osd_create(lv_obj_t *parent, panel_arr_t *arr) {
 
     // create menu entries
     create_label_item(cont, _lang("Adjust OSD Elements"), 1, ROW_ADJUST_OSD_ELEMENTS, 1);
+    // only with the file i2c_debug.txt on the SD card when the goggle starts (it writes straight into the chips)
+    lv_obj_t *label_video_chips = create_label_item(cont, _lang("Video chip registers"), 1, ROW_VIDEO_CHIPS, 1);
+    if (!ui_vchip_enabled()) {
+        lv_obj_add_flag(label_video_chips, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(arr->panel[ROW_VIDEO_CHIPS], FLAG_SELECTABLE);
+        lv_obj_add_flag(arr->panel[ROW_VIDEO_CHIPS], LV_OBJ_FLAG_HIDDEN);
+    }
     snprintf(buf, sizeof(buf), "OSD %s", _lang("Orbit"));
     create_btn_group_item(&btn_group_osd_orbit, cont, 3, buf, _lang("Off"), _lang("Min"), _lang("Max"), "", ROW_OSD_ORBIT);
     snprintf(buf, sizeof(buf), "OSD %s", _lang("Mode"));
@@ -120,11 +129,27 @@ static void open_element_pos_preview() {
     app_state_push(APP_STATE_OSD_ELEMENT_PREV);
 }
 
+// The video chip registers menu: the picture comes back, with the menu over it, to see what a value does.
+// It needs the file i2c_debug.txt on the SD card (it writes straight into the chips).
+static void open_video_chips() {
+    if (!ui_vchip_enabled()) {
+        LOGW("video chip registers: create the file i2c_debug.txt in the root of the SD card");
+        return;
+    }
+    app_exit_menu();
+    ui_vchip_on_enter();
+    app_state_push(APP_STATE_VCHIP);
+}
+
 static void on_click(uint8_t key, int sel) {
     switch (sel) {
 
     case ROW_ADJUST_OSD_ELEMENTS:
         open_element_pos_preview();
+        break;
+
+    case ROW_VIDEO_CHIPS:
+        open_video_chips();
         break;
 
     case ROW_OSD_STARTUP_VISIBILITY:

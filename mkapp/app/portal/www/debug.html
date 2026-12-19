@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<title>HDZero Goggle - register debug</title>
+<link rel="icon" href="/logo.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="theme-color" content="#0e0f12">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="HDZero">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<style>
+  :root { --bg:#0e0f12; --panel:#181a1f; --line:#2a2d35; --text:#ecedf0; --dim:#8c909c; --accent:#e51000; --ok:#3ecf6e; color-scheme:dark; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  header { padding:calc(10px + env(safe-area-inset-top)) 16px 10px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:12px; }
+  header img { height:34px; }
+  h1 { margin:0; font-size:19px; }
+  header a { margin-left:auto; color:var(--dim); font-size:14px; }
+  main { padding:12px; max-width:760px; margin:0 auto; }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px; margin:0 0 12px; }
+  h2 { margin:0 0 8px; font-size:15px; color:var(--dim); font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
+  .dim { color:var(--dim); font-size:14px; }
+  .row { display:flex; align-items:center; gap:10px; margin:8px 0; flex-wrap:wrap; }
+  .row label { width:130px; font-size:14px; }
+  .row input[type=range] { flex:1; min-width:140px; accent-color:var(--accent); }
+  .row .val { width:44px; text-align:right; font-family:ui-monospace,Menlo,monospace; }
+  input[type=text], select { background:#22252c; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:9px 10px; font:inherit; font-family:ui-monospace,Menlo,monospace; width:84px; }
+  select { width:auto; }
+  button { min-height:42px; padding:8px 14px; border-radius:10px; border:1px solid var(--line); background:#22252c; color:var(--text); font:inherit; cursor:pointer; }
+  button.go { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  .bits { display:flex; gap:6px; margin:8px 0; }
+  .bits button { flex:1; min-height:46px; font-family:ui-monospace,Menlo,monospace; padding:4px; }
+  .bits button.on { background:var(--accent); border-color:var(--accent); font-weight:700; }
+  #off { display:none; border-color:var(--accent); }
+  #off b { color:#ff7a7a; }
+  #log { font:12px/1.5 ui-monospace,Menlo,monospace; color:var(--dim); max-height:170px; overflow:auto; white-space:pre-wrap; }
+  #cmp { font:13px/1.6 ui-monospace,Menlo,monospace; white-space:pre-wrap; }
+  .st { margin-left:auto; font-size:13px; }
+  .good { color:var(--ok); } .bad { color:#ff7a7a; }
+</style>
+</head>
+<body>
+<header><img src="/logo.png" alt="HDZero"><h1>Register debug</h1><a href="/">Videos</a></header>
+<main>
+
+<section id="off">
+  <h2>Switched off</h2>
+  <p>This page writes straight into the video chips, so it is off by default.
+  To switch it on, create an empty file named <b>i2c_debug.txt</b> in the root of the goggle's SD card, then reload this page.</p>
+  <p class="dim">Leave the goggle on the live analog picture (not in the menu: the menu hides the video) and move the controls here.</p>
+</section>
+
+<div id="app" hidden>
+<section>
+  <h2>Chip</h2>
+  <div class="row">
+    <select id="chip"><option value="tp">TP2825 &nbsp;(analog decoder, 0x44)</option><option value="fpga">FPGA &nbsp;(video, 0x64)</option></select>
+    <span class="st" id="state"></span>
+  </div>
+  <p class="dim">The goggle sets the chips up again when the mode changes (PAL/NTSC, back to the menu): your values are lost then. Use "Apply my changes again".</p>
+</section>
+
+<section>
+  <h2>Quick controls</h2>
+  <div id="quick"></div>
+</section>
+
+<section>
+  <h2>Any register</h2>
+  <div class="row">
+    <label>Register 0x</label><input type="text" id="reg" maxlength="2" value="12" inputmode="text" autocapitalize="off" autocomplete="off">
+    <button id="rd">Read</button>
+  </div>
+  <div class="row">
+    <label>Value 0x</label><input type="text" id="val" maxlength="2" value="00" inputmode="text" autocapitalize="off" autocomplete="off">
+    <button id="wr" class="go">Write</button>
+    <span class="dim" id="dec"></span>
+  </div>
+  <div class="bits" id="bits"></div>
+  <p class="dim">Tap a bit to flip it and write at once. Bit 7 is on the left.</p>
+</section>
+
+<section>
+  <h2>Snapshot</h2>
+  <div class="row">
+    <button id="snap">Take a snapshot (0x00-0xFF)</button>
+    <button id="cmpb">Compare with now</button>
+  </div>
+  <div class="dim" id="snapinfo">No snapshot yet. Take one, do something on the goggle (change the source, the format...), compare: only the registers that moved are listed.</div>
+  <div id="cmp"></div>
+</section>
+
+<section>
+  <h2>My changes</h2>
+  <div class="row">
+    <button id="again">Apply my changes again</button>
+    <button id="restore">Put the original values back</button>
+  </div>
+  <div class="dim" id="mine">Nothing changed yet.</div>
+</section>
+
+<section>
+  <h2>Log</h2>
+  <div id="log"></div>
+</section>
+</div>
+
+</main>
+<script>
+"use strict";
+// Registers that matter for the analog picture. The TP2825 ones are the picture block of the chip
+// (the goggle writes 0x10 and 0x11 and has 0x12-0x15 commented out); their names are the usual ones
+// for this family of decoders and are NOT confirmed for the TP2825: the picture tells.
+var QUICK = {
+  tp: [
+    { reg: 0x10, name: "0x10 (brightness?)" },
+    { reg: 0x11, name: "0x11 (contrast?)" },
+    { reg: 0x12, name: "0x12 (sharpness?)" },
+    { reg: 0x13, name: "0x13 (colour?)" },
+    { reg: 0x14, name: "0x14 (colour?)" },
+    { reg: 0x15, name: "0x15 (hue?)" }
+  ],
+  fpga: [
+    { reg: 0x8E, name: "0x8E (video clock phase)" },
+    { reg: 0x8F, name: "0x8F (bit 7: 4:3 original)" }
+  ]
+};
+var $ = function (id) { return document.getElementById(id); };
+var chip = "tp";
+var queue = Promise.resolve();
+var orig = {};      // "chip:reg" -> value before my first write
+var mine = {};      // "chip:reg" -> last value I wrote
+var snapshot = null;
+
+function hex2(n) { return (n < 16 ? "0" : "") + n.toString(16).toUpperCase(); }
+function log(s) {
+  var d = new Date(), t = [d.getHours(), d.getMinutes(), d.getSeconds()].map(function (n) { return (n < 10 ? "0" : "") + n; }).join(":");
+  var l = $("log"); l.textContent = t + " " + s + "\n" + l.textContent.slice(0, 4000);
+}
+function cgi(args) {
+  return fetch("/cgi-bin/i2c.cgi?" + args, { cache: "no-store" }).then(function (r) { return r.json(); });
+}
+// one request at a time: the chips are slow and the order of writes matters
+function serial(fn) {
+  var p = queue.then(fn);
+  queue = p.catch(function () {});
+  return p;
+}
+function setState(ok, txt) { var s = $("state"); s.textContent = txt; s.className = "st " + (ok ? "good" : "bad"); }
+
+function readReg(reg) {
+  var c = chip;                      // the chip is the one chosen now, not when the request runs
+  return serial(function () {
+    return cgi("op=r&chip=" + c + "&reg=" + hex2(reg));
+  }).then(function (j) { if (j.error) throw new Error(j.error); return j.v; });
+}
+function writeReg(reg, v) {
+  var key = chip + ":" + reg, c = chip;
+  var prior = (key in orig) ? Promise.resolve() : readReg(reg).then(function (o) { if (o >= 0) orig[key] = o; });
+  return prior.then(function () {
+    return serial(function () { return cgi("op=w&chip=" + c + "&reg=" + hex2(reg) + "&v=" + hex2(v)); });
+  }).then(function (j) {
+    if (j.error) throw new Error(j.error);
+    mine[key] = v;
+    log(c + " 0x" + hex2(reg) + " <- 0x" + hex2(v) + (j.v === v ? "  (read back OK)" : "  (read back 0x" + (j.v < 0 ? "??" : hex2(j.v)) + ")"));
+    showMine();
+    setState(true, "ok");
+    return j.v;
+  }).catch(function (e) { setState(false, "error: " + e.message); log("ERROR " + c + " 0x" + hex2(reg) + ": " + e.message); });
+}
+function showMine() {
+  var ks = Object.keys(mine);
+  $("mine").textContent = ks.length ? ks.map(function (k) {
+    var p = k.split(":"); return p[0] + " 0x" + hex2(+p[1]) + " = 0x" + hex2(mine[k]) + "  (was 0x" + hex2(orig[k]) + ")";
+  }).join("\n") : "Nothing changed yet.";
+  $("mine").style.whiteSpace = "pre-wrap";
+}
+
+// quick sliders
+function buildQuick() {
+  var box = $("quick"); box.textContent = "";
+  QUICK[chip].forEach(function (q) {
+    var row = document.createElement("div"); row.className = "row";
+    var lab = document.createElement("label"); lab.textContent = q.name;
+    var rng = document.createElement("input"); rng.type = "range"; rng.min = 0; rng.max = 255; rng.value = 0;
+    var val = document.createElement("span"); val.className = "val"; val.textContent = "..";
+    var timer = null;
+    rng.oninput = function () {
+      val.textContent = hex2(+rng.value);
+      clearTimeout(timer);
+      timer = setTimeout(function () { writeReg(q.reg, +rng.value); }, 60);
+    };
+    row.appendChild(lab); row.appendChild(rng); row.appendChild(val); box.appendChild(row);
+    readReg(q.reg).then(function (v) { if (v >= 0) { rng.value = v; val.textContent = hex2(v); } else val.textContent = "--"; })
+      .catch(function () { val.textContent = "--"; });
+  });
+}
+
+// free register + bits
+function curReg() { var r = parseInt($("reg").value, 16); return (r >= 0 && r <= 255) ? r : -1; }
+function curVal() { var v = parseInt($("val").value, 16); return (v >= 0 && v <= 255) ? v : -1; }
+function showBits() {
+  var v = curVal(), box = $("bits"); box.textContent = "";
+  $("dec").textContent = v >= 0 ? "= " + v : "";
+  for (var b = 7; b >= 0; b--) {
+    (function (b) {
+      var bt = document.createElement("button"); bt.textContent = b + "\n" + (v >= 0 ? (v >> b) & 1 : "-");
+      bt.style.whiteSpace = "pre"; if (v >= 0 && ((v >> b) & 1)) bt.className = "on";
+      bt.onclick = function () {
+        var r = curReg(), cv = curVal();
+        if (r < 0 || cv < 0) return;
+        cv ^= (1 << b); $("val").value = hex2(cv); showBits(); writeReg(r, cv);
+      };
+      box.appendChild(bt);
+    })(b);
+  }
+}
+$("rd").onclick = function () {
+  var r = curReg(); if (r < 0) return;
+  readReg(r).then(function (v) {
+    if (v < 0) { setState(false, "no answer"); log(chip + " 0x" + hex2(r) + " no answer"); return; }
+    $("val").value = hex2(v); showBits(); setState(true, "ok"); log(chip + " 0x" + hex2(r) + " = 0x" + hex2(v));
+  }).catch(function (e) { setState(false, "error: " + e.message); });
+};
+$("wr").onclick = function () { var r = curReg(), v = curVal(); if (r >= 0 && v >= 0) writeReg(r, v); };
+$("val").oninput = showBits;
+
+// snapshot and comparison
+function dumpAll() {
+  var c = chip;
+  return serial(function () { return cgi("op=dump&chip=" + c); }).then(function (j) {
+    if (j.error) throw new Error(j.error); return j.d;
+  });
+}
+$("snap").onclick = function () {
+  $("snapinfo").textContent = "Reading 256 registers...";
+  dumpAll().then(function (d) {
+    snapshot = { chip: chip, d: d, at: new Date() };
+    $("snapinfo").textContent = "Snapshot of " + chip + " taken at " + snapshot.at.toLocaleTimeString() + ". Now do something on the goggle, then Compare.";
+    $("cmp").textContent = "";
+  }).catch(function (e) { $("snapinfo").textContent = "Failed: " + e.message; });
+};
+$("cmpb").onclick = function () {
+  if (!snapshot) { $("cmp").textContent = "Take a snapshot first."; return; }
+  if (snapshot.chip !== chip) { $("cmp").textContent = "The snapshot is of the " + snapshot.chip + " chip."; return; }
+  $("cmp").textContent = "Reading...";
+  dumpAll().then(function (d) {
+    var out = [];
+    for (var i = 0; i < 256; i++) if (d[i] !== snapshot.d[i]) out.push("0x" + hex2(i) + ":  " + (snapshot.d[i] < 0 ? "--" : "0x" + hex2(snapshot.d[i])) + "  ->  " + (d[i] < 0 ? "--" : "0x" + hex2(d[i])));
+    $("cmp").textContent = out.length ? out.length + " register(s) moved:\n" + out.join("\n") : "Nothing moved.";
+  }).catch(function (e) { $("cmp").textContent = "Failed: " + e.message; });
+};
+
+// my changes
+$("again").onclick = function () {
+  var ks = Object.keys(mine);
+  ks.reduce(function (p, k) {
+    var parts = k.split(":");
+    return p.then(function () {
+      var save = chip; chip = parts[0];
+      var r = writeReg(+parts[1], mine[k]);
+      chip = save; return r;
+    });
+  }, Promise.resolve());
+};
+$("restore").onclick = function () {
+  var ks = Object.keys(orig);
+  ks.reduce(function (p, k) {
+    var parts = k.split(":");
+    return p.then(function () {
+      var save = chip; chip = parts[0];
+      return writeReg(+parts[1], orig[k]).then(function () { delete mine[k]; delete orig[k]; chip = save; showMine(); });
+    });
+  }, Promise.resolve()).then(buildQuick);
+};
+
+$("chip").onchange = function () { chip = $("chip").value; buildQuick(); $("cmp").textContent = ""; };
+
+cgi("op=info").then(function (j) {
+  if (!j.enabled) { $("off").style.display = "block"; return; }
+  $("app").hidden = false; showBits(); buildQuick(); log("ready");
+}).catch(function () { $("off").style.display = "block"; });
+</script>
+<script>
+// Installable web app: a service worker needs a secure context (HTTPS, or an address the browser was told to trust).
+if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js").catch(function () {});
+</script>
+</body>
+</html>

@@ -42,6 +42,7 @@ start)
 
     ln -s $WWW/index.html $ROOT/index.html
     ln -s $WWW/logo.png $ROOT/logo.png
+    ln -s $WWW/debug.html $ROOT/debug.html
     ln -s $WWW/cgi-bin $ROOT/cgi-bin
     ln -s $DVR $ROOT/dvr
 

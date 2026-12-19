@@ -207,7 +207,6 @@ What the share does to the goggle:
 - **MP4** (on `.ts` clips) converts without playing, so that the clip can then be downloaded; the arrow
   button downloads the original file. A triple beep on the goggle ends a conversion.
 - The page's header shows the firmware version and a build stamp, to check which version is served.
-
 #### Light copies
 
 A clip above 30 images/s (60 or 90 fps DVR) is too heavy for the WiFi. The goggle then makes a **light
@@ -223,6 +222,12 @@ on its time stamps) are shown on the page. It takes about half of the clip's dur
 - **Storage > Clear Light DVR** removes all of them at once (the originals are not touched).
 
 ![Storage page with Clear Light DVR](docs/wifi-share/goggle-storage.png)
+
+#### Register debug page (video chips)
+
+`http://<goggle ip>/debug.html` lets you read and write the registers of the analog video decoder (TP2825) and of the video FPGA from a phone, while the goggle shows the live picture (the goggle menu hides the video, so the controls are on the phone). Sliders for the picture registers, any register by number, a bit toggle row, a 0x00-0xFF snapshot to see which registers move when something changes, and a list of the changes made, with "apply again" (the goggle sets the chips up again at each mode change) and "put the original values back".
+
+It is off unless a file named `i2c_debug.txt` exists in the root of the SD card. It writes straight into the chips (only the two addresses above, on I2C bus 2); a wrong value can garble the picture until the next mode change or reboot. The register names on the page are guesses for this chip family, not documentation. Test: `sh test/i2c/test_i2c_cgi.sh`.
 
 ### Low SD card space alert
 
