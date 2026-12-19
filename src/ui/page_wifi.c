@@ -22,6 +22,7 @@
 #include "core/app_state.h"
 #include "core/common.hh"
 #include "core/dvr.h"
+#include "core/wifi_net.h"
 #include "lang/language.h"
 #include "ui/page_common.h"
 #include "ui/ui_attribute.h"
@@ -30,6 +31,9 @@
 #include "util/filesystem.h"
 #include "util/strings.h"
 #include "util/system.h"
+
+#define WPA_OUT    "/tmp/wpa_supplicant.out"
+#define JOIN_REPORT "/mnt/extsd/wifi_debug.txt"
 
 /**
  * Types
@@ -90,11 +94,35 @@ typedef struct {
     int row_count;
 } page_2_t;
 
+#define NET_ROWS 5 // networks shown at once on the Networks page (rows 3..7)
+
+typedef struct {
+    lv_obj_t *scan;   // "Scan networks"
+    lv_obj_t *status; // what is going on
+    lv_obj_t *update;        // "Update from GitHub"
+    lv_obj_t *update_status; // its progress
+    lv_obj_t *live;          // where to watch the live stream
+    bool updating;
+    bool joining;       // a network was chosen: its result is followed on the status line
+    uint32_t join_ms;   // since the apply ended
+    bool available; // a newer firmware was found: the next click downloads it
+    lv_obj_t *name[NET_ROWS];
+    lv_obj_t *info[NET_ROWS];
+    wifi_ap_t nets[NET_ROWS];
+    int count;
+    bool scanning;
+    bool stack_temp;   // the scan started the WiFi stack itself: put WiFi back as it was when the page is left
+    bool entering_pw;  // the keyboard is taking the password of pending
+    wifi_ap_t pending;
+    int row_count;
+} page_3_t;
+
 typedef struct {
     int item_select;
     button_t page_select;
     page_1_t page_1;
     page_2_t page_2;
+    page_3_t page_3;
     int confirm_settings;
     bool dirty;
 } page_options_t;
@@ -172,7 +200,8 @@ static void page_wifi_update_services() {
         }
 
         fprintf(fp, "mkdir /var/log\n");
-        fprintf(fp, "wpa_supplicant -Dnl80211 -iwlan0 -c/tmp/wpa_supplicant.conf&\n");
+        // its messages (wrong key, network not found, association refused...) are kept: the Networks page reads them
+        fprintf(fp, "wpa_supplicant -Dnl80211 -iwlan0 -c/tmp/wpa_supplicant.conf > " WPA_OUT " 2>&1 &\n");
 
         if (!g_setting.wifi.dhcp) {
             fprintf(fp, "ifconfig wlan0 ");
@@ -225,12 +254,8 @@ static void page_wifi_update_services() {
     }
 
     if ((fp = fopen(WIFI_STA_CFG, "w"))) {
-        fprintf(fp, "ctrl_interface=/var/log/wpa_supplicant\n");
-        fprintf(fp, "update_config=1\n");
-        fprintf(fp, "network={\n");
-        fprintf(fp, "ssid=\"%s\"\n", g_setting.wifi.ssid[WIFI_MODE_STA]);
-        fprintf(fp, "psk=\"%s\"\n", g_setting.wifi.passwd[WIFI_MODE_STA]);
-        fprintf(fp, "}\n");
+        // every network the goggle remembers (and the one of the Client settings): it joins the one in range
+        wifi_write_sta_conf(fp, &g_setting.wifi);
         fclose(fp);
     }
 
@@ -267,6 +292,10 @@ static void page_wifi_mask_password(lv_obj_t *obj, int size) {
 
     lv_label_set_text(obj, buffer);
 }
+
+static void page_wifi_activate_services();
+static void page_wifi_apply_settings_timer_cb(struct _lv_timer_t *timer);
+static const char *page_wifi_get_real_address();
 
 /**
  * Update settings and apply them.
@@ -310,8 +339,13 @@ static void page_wifi_update_settings() {
         system_script(WIFI_OFF);
     }
     page_wifi_update_services();
+    page_wifi_activate_services();
+}
 
-    // Activate WiFi services
+/**
+ * Start the WiFi services the settings ask for (the services files are already written).
+ */
+static void page_wifi_activate_services() {
     if (g_setting.wifi.enable) {
         if (g_app_state == APP_STATE_MAINMENU) {
 #if defined(HDZGOGGLE) || defined(HDZGOGGLE2)
@@ -467,8 +501,12 @@ static int page_wifi_get_current_page_max() {
         return page_wifi.page_1.row_count;
     case 1:
         return page_wifi.page_2.row_count;
+    case 2:
+        return 3 + page_wifi.page_3.count; // the page selector, Scan, Update, then the networks found
     }
 }
+
+static void page_wifi_show_networks();
 
 /**
  * Update UI to reflect current wifi page options.
@@ -502,6 +540,17 @@ static void page_wifi_update_current_page(int which) {
     lv_obj_add_flag(page_wifi.page_2.dns.input, LV_OBJ_FLAG_HIDDEN);
     slider_show(&page_wifi.page_2.rf_channel.input, false);
     lv_obj_add_flag(page_wifi.page_2.apply_settings, LV_OBJ_FLAG_HIDDEN);
+
+    // Page 3
+    lv_obj_add_flag(page_wifi.page_3.scan, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(page_wifi.page_3.status, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(page_wifi.page_3.update, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(page_wifi.page_3.update_status, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(page_wifi.page_3.live, LV_OBJ_FLAG_HIDDEN);
+    for (int i = 0; i < NET_ROWS; i++) {
+        lv_obj_add_flag(page_wifi.page_3.name[i], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(page_wifi.page_3.info[i], LV_OBJ_FLAG_HIDDEN);
+    }
 
     switch (which) {
     case 0:
@@ -569,6 +618,15 @@ static void page_wifi_update_current_page(int which) {
         }
 
         lv_obj_clear_flag(page_wifi.page_2.apply_settings, LV_OBJ_FLAG_HIDDEN);
+        break;
+    case 2:
+        pp_wifi.p_arr.max = page_wifi_get_current_page_max();
+        lv_obj_clear_flag(page_wifi.page_3.scan, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(page_wifi.page_3.status, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(page_wifi.page_3.update, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(page_wifi.page_3.update_status, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(page_wifi.page_3.live, LV_OBJ_FLAG_HIDDEN);
+        page_wifi_show_networks();
         break;
     }
 }
@@ -672,6 +730,415 @@ static void page_wifi_update_dirty_flag() {
     }
 }
 
+/* ---- Networks page ---- */
+
+#define WIFI_SCAN_ON  "/tmp/wlan_scan.sh"
+#define WIFI_SCAN_CFG "/tmp/wpa_scan.conf"
+
+static void page_wifi_set_status(const char *text) {
+    lv_label_set_text(page_wifi.page_3.status, text);
+}
+
+/**
+ * Fill the rows of the Networks page from the list of the last scan: the strength, and what the network needs.
+ */
+static void page_wifi_show_networks() {
+    page_3_t *p = &page_wifi.page_3;
+    bool visible = btn_group_get_sel(&page_wifi.page_select.button) == 2;
+    bool joined = g_setting.wifi.enable && g_setting.wifi.mode == WIFI_MODE_STA && !p->stack_temp &&
+                  page_wifi_get_real_address() != NULL;
+
+    for (int i = 0; i < NET_ROWS; i++) {
+        if (!visible || i >= p->count) {
+            lv_obj_add_flag(p->name[i], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(p->info[i], LV_OBJ_FLAG_HIDDEN);
+            continue;
+        }
+        const wifi_ap_t *ap = &p->nets[i];
+        char name[WIFI_SSID_MAX], text[WIFI_SSID_MAX + 16], info[40];
+        snprintf(name, sizeof(name), "%s", ap->ssid);
+        for (char *c = name; *c; c++) // '#' would be taken as a colour code by the label
+            if (*c == '#')
+                *c = '?';
+        if (joined && strcmp(ap->ssid, g_setting.wifi.ssid[WIFI_MODE_STA]) == 0)
+            snprintf(text, sizeof(text), "#00FF00 %s#", name);
+        else
+            snprintf(text, sizeof(text), "%s", name);
+        snprintf(info, sizeof(info), "%.*s%.*s  %s", ap->bars, "||||", 4 - ap->bars, "....",
+                 !ap->supported ? _lang("n/a") : ap->known ? _lang("saved") : !ap->secured ? _lang("open") : "");
+        lv_label_set_text(p->name[i], text);
+        lv_label_set_text(p->info[i], info);
+        lv_obj_clear_flag(p->name[i], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(p->info[i], LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+/**
+ * Put WiFi back as the settings want it, after a scan that had to start the Client stack by itself.
+ */
+static void page_wifi_restore_after_scan() {
+    if (!page_wifi.page_3.stack_temp)
+        return;
+    page_wifi.page_3.stack_temp = false;
+    system_script(WIFI_OFF);
+    page_wifi_update_services();
+    page_wifi_activate_services();
+}
+
+static void page_wifi_scan_begin() {
+    page_3_t *p = &page_wifi.page_3;
+    if (p->scanning)
+        return;
+
+    // What starts the Client side when it is not running (a Host, or WiFi off): the modules, wlan0 and a
+    // wpa_supplicant with no network, only there to scan.
+    FILE *fp = fopen(WIFI_SCAN_CFG, "w");
+    if (fp) {
+        fprintf(fp, "ctrl_interface=/var/log/wpa_supplicant\nupdate_config=0\n");
+        fclose(fp);
+    }
+    if ((fp = fopen(WIFI_SCAN_ON, "w"))) {
+        fprintf(fp, "#!/bin/sh\n");
+        fprintf(fp, "insmod /mnt/app/ko/xradio_mac.ko\n");
+        fprintf(fp, "insmod /mnt/app/ko/xradio_core.ko\n");
+        fprintf(fp, "insmod /mnt/app/ko/xradio_wlan.ko\n");
+        fprintf(fp, "ifconfig wlan0 up\n");
+        fprintf(fp, "mkdir -p /var/log\n");
+        fprintf(fp, "wpa_supplicant -Dnl80211 -iwlan0 -c" WIFI_SCAN_CFG " &\n");
+        fclose(fp);
+        system_exec("chmod +x " WIFI_SCAN_ON);
+    }
+
+    p->count = 0;
+    p->entering_pw = false;
+    page_wifi_show_networks();
+    if (wifi_scan_start(WIFI_OFF " > /tmp/wlan_stop.log 2>&1; " WIFI_SCAN_ON " > /tmp/wlan_scan.log 2>&1")) {
+        p->scanning = true;
+        page_wifi_set_status(_lang("Scanning..."));
+    } else {
+        page_wifi_set_status(_lang("No WiFi here"));
+    }
+    pp_wifi.p_arr.max = page_wifi_get_current_page_max();
+}
+
+/**
+ * Invoked periodically: the scan runs in a thread, its end is picked up here.
+ */
+static void page_wifi_poll_scan() {
+    page_3_t *p = &page_wifi.page_3;
+    if (!p->scanning)
+        return;
+    wifi_scan_state_t st = wifi_scan_state();
+    if (st == WIFI_SCAN_RUNNING)
+        return;
+
+    p->scanning = false;
+    if (wifi_scan_started_stack())
+        p->stack_temp = true;
+    char buf[48];
+    if (st == WIFI_SCAN_DONE) {
+        p->count = wifi_scan_results(&g_setting.wifi, p->nets, NET_ROWS);
+        for (int i = 0; i < p->count; i++)
+            LOGI("wifi scan: '%s' %d dBm flags=%s secured=%d supported=%d known=%d", p->nets[i].ssid, p->nets[i].level,
+                 p->nets[i].flags, p->nets[i].secured, p->nets[i].supported, p->nets[i].known);
+        if (p->count > 0)
+            snprintf(buf, sizeof(buf), "%d %s", p->count, _lang("networks"));
+        else
+            snprintf(buf, sizeof(buf), "%s", _lang("No network found"));
+        page_wifi_set_status(buf);
+    } else {
+        p->count = 0;
+        page_wifi_set_status(_lang("Scan failed"));
+    }
+
+    if (g_app_state != APP_STATE_WIFI) { // the page was left during the scan
+        page_wifi_restore_after_scan();
+        return;
+    }
+    page_wifi_show_networks();
+    if (!keyboard_active())
+        pp_wifi.p_arr.max = page_wifi_get_current_page_max();
+}
+
+/**
+ * Join a network: remember it, set it as the Client network, and apply (WiFi on, Client mode).
+ */
+static void page_wifi_connect(const char *ssid, const char *passwd) {
+    page_3_t *p = &page_wifi.page_3;
+    wifi_known_remember(&g_setting.wifi, ssid, passwd);
+    settings_wifi_known_save();
+
+    btn_group_set_sel(&page_wifi.page_1.enable.button, 0); // On
+    btn_group_set_sel(&page_wifi.page_1.mode.button, WIFI_MODE_STA);
+    snprintf(page_wifi.page_1.ssid.text[WIFI_MODE_STA], WIFI_SSID_MAX, "%s", ssid);
+    snprintf(page_wifi.page_1.passwd.text[WIFI_MODE_STA], WIFI_PASSWD_MAX, "%s", passwd);
+    lv_label_set_text(page_wifi.page_1.ssid.input, page_wifi.page_1.ssid.text[WIFI_MODE_STA]);
+    page_wifi_mask_password(page_wifi.page_1.passwd.input, strlen(passwd));
+
+    p->stack_temp = false; // applying restarts WiFi from the start anyway
+    char buf[WIFI_SSID_MAX + 32];
+    snprintf(buf, sizeof(buf), "%s %s...", _lang("Joining"), ssid);
+    page_wifi_set_status(buf);
+    p->joining = true;
+    p->join_ms = 0;
+    page_wifi.confirm_settings = 2; // the roller is ignored until the apply is done
+    page_wifi_apply_settings_timer = lv_timer_create(page_wifi_apply_settings_timer_cb, 300, NULL);
+    lv_timer_set_repeat_count(page_wifi_apply_settings_timer, 1);
+}
+
+/**
+ * Look on GitHub for a newer firmware of this fork and save it on the SD card (fw_update.sh, in the background).
+ * It is then installed from the Version page, like any firmware file.
+ */
+static void page_wifi_update_set_status(const char *text) {
+    lv_label_set_text(page_wifi.page_3.update_status, text);
+}
+
+static void page_wifi_update_begin() {
+    page_3_t *p = &page_wifi.page_3;
+    if (p->updating)
+        return;
+    if (page_wifi_get_real_address() == NULL || p->stack_temp || p->scanning) {
+        page_wifi_update_set_status(_lang("Join a network first"));
+        return;
+    }
+    unlink(FW_UPDATE_STATUS);
+    // the first click only looks; if a newer firmware is found, a second click downloads it
+    if (p->available)
+        system_exec(WIFI_FW_UPDATE " download > /tmp/fw_update.log 2>&1 &");
+    else
+        system_exec(WIFI_FW_UPDATE " check > /tmp/fw_update.log 2>&1 &");
+    p->updating = true;
+    page_wifi_update_set_status(p->available ? _lang("Downloading") : _lang("Checking GitHub..."));
+    p->available = false;
+}
+
+static void page_wifi_poll_update() {
+    page_3_t *p = &page_wifi.page_3;
+    if (!p->updating)
+        return;
+    FILE *fp = fopen(FW_UPDATE_STATUS, "r");
+    if (!fp)
+        return;
+    char line[200] = {0};
+    if (!fgets(line, sizeof(line), fp))
+        line[0] = '\0';
+    fclose(fp);
+    line[strcspn(line, "\r\n")] = '\0';
+
+    // STATE|ARG|ARG|ARG
+    char *a1 = strchr(line, '|'), *a2 = NULL, *a3 = NULL;
+    if (a1) {
+        *a1++ = '\0';
+        a2 = strchr(a1, '|');
+        if (a2) {
+            *a2++ = '\0';
+            a3 = strchr(a2, '|');
+            if (a3)
+                *a3++ = '\0';
+        }
+    }
+    char buf[256];
+    if (!strcmp(line, "checking")) {
+        snprintf(buf, sizeof(buf), "%s", _lang("Checking GitHub..."));
+    } else if (!strcmp(line, "downloading") && a1) {
+        snprintf(buf, sizeof(buf), "%s %s%%", _lang("Downloading"), a1);
+    } else if (!strcmp(line, "uptodate") && a1) {
+        snprintf(buf, sizeof(buf), "%s (%s)", _lang("Up to date"), a1);
+        p->updating = false;
+    } else if (!strcmp(line, "available") && a1 && a3) {
+        snprintf(buf, sizeof(buf), "#FFFF00 %s %s# (%.1f MB): %s", _lang("New version"), a1, atof(a3) / 1048576.0,
+                 _lang("click to download"));
+        p->available = true;
+        p->updating = false;
+    } else if (!strcmp(line, "ready") && a1) {
+        snprintf(buf, sizeof(buf), "#00FF00 %s#  %s", _lang("Saved on the SD card"), a1);
+        p->updating = false;
+    } else if (!strcmp(line, "error") && a1) {
+        snprintf(buf, sizeof(buf), "#FF0000 %s#", a1);
+        p->updating = false;
+    } else {
+        return;
+    }
+    page_wifi_update_set_status(buf);
+}
+
+/**
+ * The end of what wpa_supplicant printed, boiled down to a reason ("" if none).
+ */
+static void page_wifi_join_hint(char *out, size_t size) {
+    char text[4096];
+    size_t n = 0;
+    FILE *fp = fopen(WPA_OUT, "r");
+    out[0] = '\0';
+    if (!fp)
+        return;
+    if (fseek(fp, 0, SEEK_END) == 0) {
+        long end = ftell(fp);
+        fseek(fp, end > (long)sizeof(text) - 1 ? end - (long)(sizeof(text) - 1) : 0, SEEK_SET);
+    }
+    n = fread(text, 1, sizeof(text) - 1, fp);
+    fclose(fp);
+    text[n] = '\0';
+    wifi_join_hint(text, out, size);
+}
+
+/**
+ * A join that failed: write what is known to the SD card, to be read on a computer (the password is hidden).
+ */
+static void page_wifi_write_join_report(const char *ssid) {
+    FILE *fp = fopen(JOIN_REPORT, "w");
+    if (!fp)
+        return;
+    char r[2048];
+    fprintf(fp, "WiFi join report: '%s'\n\n== wpa_supplicant STATUS ==\n", ssid);
+    if (wifi_ctrl_query("STATUS", r, sizeof(r)) > 0)
+        fputs(r, fp);
+    else
+        fputs("(no answer: wpa_supplicant is not running)\n", fp);
+    fprintf(fp, "\n== LIST_NETWORKS ==\n");
+    if (wifi_ctrl_query("LIST_NETWORKS", r, sizeof(r)) > 0)
+        fputs(r, fp);
+    fprintf(fp, "\n== what the last scan saw (the flags tell the security of a network) ==\n");
+    for (int i = 0; i < page_wifi.page_3.count; i++)
+        fprintf(fp, "%s  %d dBm  %s\n", page_wifi.page_3.nets[i].ssid, page_wifi.page_3.nets[i].level, page_wifi.page_3.nets[i].flags);
+    fclose(fp);
+    system_exec("{ echo; echo '== wpa_supplicant output =='; tail -n 80 " WPA_OUT
+                "; echo; echo '== configuration (keys hidden) =='; sed 's/psk=.*/psk=***/' " WIFI_STA_CFG
+                "; echo; echo '== wlan0 =='; ifconfig wlan0; echo; echo '== processes =='; ps | grep -E 'wpa|udhcp'"
+                "; echo; echo '== kernel =='; dmesg | tail -40; } >> " JOIN_REPORT " 2>&1");
+}
+
+/**
+ * Once a second, with the Networks page open: the joined network in green, and where to watch the live stream.
+ */
+static void page_wifi_refresh_networks_info(uint32_t delta_ms) {
+    static uint32_t acc = 0;
+    acc += delta_ms;
+    if (acc < 1000)
+        return;
+    acc = 0;
+    if (g_app_state != APP_STATE_WIFI || btn_group_get_sel(&page_wifi.page_select.button) != 2)
+        return;
+
+    const char *address = page_wifi_get_real_address();
+    page_3_t *p = &page_wifi.page_3;
+    if (p->joining && !p->scanning) {
+        const char *ssid = g_setting.wifi.ssid[WIFI_MODE_STA];
+        char line[WIFI_SSID_MAX + 64], st[32];
+        p->join_ms += 1000;
+        char hint[64];
+        page_wifi_join_hint(hint, sizeof(hint));
+        bool wrong_key = strcmp(hint, "wrong password") == 0;
+        if (address && g_setting.wifi.enable && g_setting.wifi.mode == WIFI_MODE_STA) {
+            snprintf(line, sizeof(line), "#00FF00 %s %s#  %s", _lang("Connected:"), ssid, address);
+            p->joining = false;
+        } else if (wrong_key || p->join_ms > 40000) {
+            // the reason when wpa_supplicant gave one; the details go to the SD card
+            snprintf(line, sizeof(line), "#FF0000 %s: %s#", _lang("Not joined"),
+                     hint[0] ? hint : _lang("check the password and the range"));
+            p->joining = false;
+            page_wifi_write_join_report(ssid);
+        } else {
+            // what wpa_supplicant is doing: scanning, associating, 4WAY_HANDSHAKE (the password is checked), COMPLETED (waiting for an address)
+            if (wifi_ctrl_state(st, sizeof(st)))
+                snprintf(line, sizeof(line), "%s %s... %s%s%s", _lang("Joining"), ssid, st, hint[0] ? " - " : "", hint);
+            else
+                snprintf(line, sizeof(line), "%s %s...", _lang("Joining"), ssid);
+        }
+        if (p->join_ms % 5000 == 0 || !p->joining)
+            LOGI("wifi join: '%s' %ds address=%s", ssid, (int)(p->join_ms / 1000), address ? address : "none");
+        page_wifi_set_status(line);
+    }
+    char buf[96] = "";
+    if (g_setting.wifi.enable && address && !page_wifi.page_3.stack_temp)
+        snprintf(buf, sizeof(buf), "%s rtsp://%s:8554/hdzero", _lang("Live stream:"), address);
+    lv_label_set_text(page_wifi.page_3.live, buf);
+    if (page_wifi.page_3.count > 0)
+        page_wifi_show_networks();
+}
+
+static void page_wifi_on_click_networks(int sel) {
+    page_3_t *p = &page_wifi.page_3;
+    if (keyboard_active()) {
+        keyboard_press();
+        return;
+    }
+    if (p->scanning)
+        return;
+    if (sel == 1) {
+        page_wifi_scan_begin();
+        return;
+    }
+    if (sel == 2) {
+        page_wifi_update_begin();
+        return;
+    }
+    int idx = sel - 3;
+    if (idx < 0 || idx >= p->count)
+        return;
+
+    const wifi_ap_t *ap = &p->nets[idx];
+    if (!ap->supported) {
+        page_wifi_set_status(_lang("Company network: not supported"));
+        return;
+    }
+    int k = wifi_known_find(&g_setting.wifi, ap->ssid);
+    const char *saved = k >= 0 ? g_setting.wifi.known[k].passwd : "";
+    // a network that needs a password and was remembered without one (it was taken for an open one): ask again
+    if ((ap->known && (saved[0] != '\0' || !ap->secured)) || (!ap->known && !ap->secured)) {
+        page_wifi_connect(ap->ssid, saved);
+        return;
+    }
+    p->pending = *ap;
+    p->entering_pw = true;
+    char buf[WIFI_SSID_MAX + 32];
+    snprintf(buf, sizeof(buf), "%s %s", _lang("Password of"), ap->ssid);
+    page_wifi_set_status(buf);
+    keyboard_clear_text();
+    keyboard_open();
+}
+
+static void page_wifi_on_right_button_networks(bool is_short) {
+    page_3_t *p = &page_wifi.page_3;
+    if (keyboard_active()) {
+        if (!is_short) {
+            keyboard_clear_text();
+            return;
+        }
+        char pw[WIFI_PASSWD_MAX] = {0};
+        int written = keyboard_get_text(pw, sizeof(pw));
+        if (written > 0 && !(wifi_passwd_valid(pw) && written >= WIFI_PASSWD_MIN)) {
+            page_wifi_set_status("#FF0000 Invalid Too Short#"); // the keyboard stays: complete it
+            return;
+        }
+        keyboard_close();
+        p->entering_pw = false;
+        pp_wifi.p_arr.max = page_wifi_get_current_page_max();
+        if (written > 0)
+            page_wifi_connect(p->pending.ssid, pw);
+        else
+            page_wifi_set_status("");
+        return;
+    }
+    if (!is_short && !p->scanning) {
+        // a long press on a remembered network forgets it
+        int idx = pp_wifi.p_arr.cur - 3;
+        if (idx >= 0 && idx < p->count) {
+            int k = wifi_known_find(&g_setting.wifi, p->nets[idx].ssid);
+            if (k >= 0) {
+                wifi_known_forget(&g_setting.wifi, k);
+                settings_wifi_known_save();
+                p->nets[idx].known = false;
+                char buf[WIFI_SSID_MAX + 32];
+                snprintf(buf, sizeof(buf), "%s %s", _lang("Forgotten:"), p->nets[idx].ssid);
+                page_wifi_set_status(buf);
+                page_wifi_show_networks();
+            }
+        }
+    }
+}
+
 /**
  * Page 1 contains basic settings.
  */
@@ -733,6 +1200,22 @@ static void page_wifi_create_page_2(lv_obj_t *parent) {
 }
 
 /**
+ * Page 3 lists the networks around: pick one, type its password (once: it is remembered), the goggle joins it.
+ */
+static void page_wifi_create_page_3(lv_obj_t *parent) {
+    page_wifi.page_3.scan = create_label_item(parent, _lang("Scan networks"), 1, 1, 2);
+    page_wifi.page_3.status = create_label_item(parent, "", 3, 1, 3);
+    page_wifi.page_3.update = create_label_item(parent, _lang("Update from GitHub"), 1, 2, 2);
+    page_wifi.page_3.update_status = create_label_item(parent, "", 3, 2, 3);
+    for (int i = 0; i < NET_ROWS; i++) {
+        page_wifi.page_3.name[i] = create_label_item(parent, "", 1, 3 + i, 3);
+        page_wifi.page_3.info[i] = create_label_item(parent, "", 4, 3 + i, 2);
+    }
+    page_wifi.page_3.live = create_label_item(parent, "", 1, 8, 5);
+    page_wifi.page_3.row_count = 3 + NET_ROWS;
+}
+
+/**
  * Main allocation routine for this page.
  */
 static lv_obj_t *page_wifi_create(lv_obj_t *parent, panel_arr_t *arr) {
@@ -764,9 +1247,10 @@ static lv_obj_t *page_wifi_create(lv_obj_t *parent, panel_arr_t *arr) {
 
     create_select_item(arr, cont);
 
-    create_btn_group_item(&page_wifi.page_select.button, cont, 2, _lang("Page"), _lang("Basic"), _lang("Advanced"), "", "", 0);
+    create_btn_group_item(&page_wifi.page_select.button, cont, 3, _lang("Page"), _lang("Basic"), _lang("Advanced"), _lang("Networks"), "", 0);
     page_wifi_create_page_1(cont);
     page_wifi_create_page_2(cont);
+    page_wifi_create_page_3(cont);
     page_wifi_sync_settings();
     page_wifi_update_current_page(0);
 
@@ -809,6 +1293,9 @@ static void page_wifi_exit() {
     page_wifi_apply_settings_reset();
 
     keyboard_close();
+    page_wifi.page_3.entering_pw = false;
+    if (!page_wifi.page_3.scanning)
+        page_wifi_restore_after_scan(); // else when the scan ends (page_wifi_poll_scan)
     page_wifi.item_select = 0;
 }
 
@@ -816,23 +1303,9 @@ static void page_wifi_exit() {
  *  Invoked periodically.
  */
 static void page_wifi_on_update(uint32_t delta_ms) {
-    static uint32_t elapsed = -1;
-
-    // Check immediately after running, then every 5 minutes.
-    if (g_setting.wifi.enable && (elapsed == -1 || (elapsed += delta_ms) > 300000)) {
-        switch (g_setting.wifi.mode) {
-        case WIFI_MODE_STA:
-            if (page_wifi_get_real_address()) {
-                if (!fs_file_exists("/tmp/hdz_goggle_fw.latest") &&
-                    !fs_file_exists("/tmp/hdz_vtx_fw.latest")) {
-                    system_script(WIFI_DOWNLOAD);
-                }
-            }
-            break;
-        }
-
-        elapsed = 0;
-    }
+    page_wifi_poll_scan();
+    page_wifi_poll_update();
+    page_wifi_refresh_networks_info(delta_ms);
 }
 
 /**
@@ -896,6 +1369,12 @@ static void page_wifi_handle_apply_button(lv_obj_t *apply_button) {
 static void page_wifi_on_click(uint8_t key, int sel) {
     char buf[128];
     page_wifi.item_select = sel;
+
+    if (sel >= 1 && btn_group_get_sel(&page_wifi.page_select.button) == 2) {
+        page_wifi_on_click_networks(sel);
+        pp_wifi.p_arr.max = keyboard_active() || page_wifi.page_3.scanning ? 0 : page_wifi_get_current_page_max();
+        return;
+    }
 
     switch (page_wifi.item_select) {
     case 0: // Page Toggle
@@ -1029,6 +1508,10 @@ static void page_wifi_on_click(uint8_t key, int sel) {
 }
 
 static void page_wifi_on_right_button(bool is_short) {
+    if (btn_group_get_sel(&page_wifi.page_select.button) == 2) {
+        page_wifi_on_right_button_networks(is_short);
+        return;
+    }
     if (is_short) {
         if (keyboard_active()) {
             switch (page_wifi.item_select) {

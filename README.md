@@ -161,6 +161,43 @@ One "Tools" page groups small utilities that used to be separate menu entries or
 
 *Click the picture to watch the demo (mp4, 2 min 12).*
 
+### WiFi Module: joining a network (Networks page)
+
+The **WiFi Module** page has a third page, **Networks**, to join the WiFi of a router (Client mode) without typing
+its name:
+
+1. Choose **Networks** on the *Page* row, then **Scan networks**. The goggle lists the networks around (the five
+   strongest; the ones it remembers come first) with their strength (`||||`) and what they need (`open`,
+   `saved`, `n/a`).
+2. Click a network. If it has a password, the keyboard opens: type it, then short-press the right button. The
+   goggle switches WiFi on in Client mode and joins it. Its password is **remembered**.
+3. Next time, click a remembered network to join it with no typing. Up to 8 networks are kept (the last one used
+   first), and the goggle joins any of them that is in range. A long press of the right button on a remembered
+   network forgets it.
+
+4. **Update from GitHub** (once joined): the first click only looks. The goggle asks the releases of this fork
+   (`FLORIANSV35/graphn-hdzero-goggle-fw`, latest release) for a firmware of its own kind and says either
+   *Up to date* or *New version X (size): click to download*. **You choose**: nothing is downloaded until you
+   click again. The download goes to the root of the SD card with a progress in percent, and installs nothing:
+   the file is then chosen from **Version > Update goggle** like any firmware. The size, the sha256 given by
+   GitHub (when there is one) and the archive's content are checked, and a bad file is deleted. If the goggle
+   cannot check the server's certificate (it has no certificate store), it carries on without the check and says
+   so; the sha256 comes from the same server then, so it protects against a broken download, not against
+   someone in the middle. This replaces the old automatic download of the official hd-zero releases, which is
+   gone.
+5. The last row shows where to watch the **live stream** once WiFi is on: `rtsp://<address>:8554/hdzero` (VLC on a
+   computer or phone on the same network: *Open network stream*).
+
+- Company networks (802.1X) and WEP are shown `n/a`: not supported.
+- The scan asks `wpa_supplicant` directly (the goggle has no `wpa_cli` or `iw`). If WiFi is off or running as a
+  Host, the scan starts the Client side for the time of the scan, which stops the hotspot and the live stream;
+  leaving the page puts WiFi back as the settings had it.
+- The passwords are kept in the settings file (`[wifi_known]`), not encrypted, as the WiFi page's own already are.
+- There is no SSH server in this firmware, and the page no longer sets a root password (a leftover of the SSH of
+  the original firmware).
+- Tests: `sh test/wifi/run.sh` (the remembered networks, the wpa_supplicant configuration, the parsing of a scan,
+  and a scan against a fake wpa_supplicant), `sh test/fwupdate/test_fw_update.sh` (the GitHub update, with a fake curl).
+
 ### WiFi Share and web portal
 
 The goggle can share its DVR clips over its own WiFi: pick **Tools > WiFi Share**, join the goggle's network

@@ -381,6 +381,52 @@ static void settings_load_osd_element(setting_osd_goggle_element_t *element, cha
     element->position.mode_16_9.y = ini_getl("osd", buf, defaults->position.mode_16_9.y, SETTING_INI);
 }
 
+/**
+ * Client networks the goggle remembers (WiFi page, Networks): section [wifi_known], ssid0/psk0 ... ssid7/psk7,
+ * the one used last first. An older version kept a single Client network (sta_ssid): it is taken as the first one.
+ */
+void settings_wifi_known_load(void) {
+    wifi_t *w = &g_setting.wifi;
+    char key[16];
+    w->known_count = 0;
+    memset(w->known, 0, sizeof(w->known));
+    for (int i = 0; i < WIFI_KNOWN_MAX; i++) {
+        snprintf(key, sizeof(key), "ssid%d", i);
+        wifi_known_t *k = &w->known[w->known_count];
+        ini_gets("wifi_known", key, "", k->ssid, sizeof(k->ssid), SETTING_INI);
+        if (k->ssid[0] == '\0')
+            continue;
+        snprintf(key, sizeof(key), "psk%d", i);
+        ini_gets("wifi_known", key, "", k->passwd, sizeof(k->passwd), SETTING_INI);
+        w->known_count++;
+    }
+
+    const char *old = w->ssid[WIFI_MODE_STA];
+    bool already = false;
+    for (int i = 0; i < w->known_count; i++)
+        if (strcmp(w->known[i].ssid, old) == 0)
+            already = true;
+    if (!already && old[0] != '\0' && strcmp(old, g_setting_defaults.wifi.ssid[WIFI_MODE_STA]) != 0) {
+        int n = w->known_count < WIFI_KNOWN_MAX ? w->known_count : WIFI_KNOWN_MAX - 1;
+        memmove(&w->known[1], &w->known[0], n * sizeof(w->known[0]));
+        snprintf(w->known[0].ssid, sizeof(w->known[0].ssid), "%s", old);
+        snprintf(w->known[0].passwd, sizeof(w->known[0].passwd), "%s", w->passwd[WIFI_MODE_STA]);
+        w->known_count = n + 1;
+    }
+}
+
+void settings_wifi_known_save(void) {
+    const wifi_t *w = &g_setting.wifi;
+    char key[16];
+    for (int i = 0; i < WIFI_KNOWN_MAX; i++) {
+        bool used = i < w->known_count;
+        snprintf(key, sizeof(key), "ssid%d", i);
+        ini_puts("wifi_known", key, used ? w->known[i].ssid : NULL, SETTING_INI);
+        snprintf(key, sizeof(key), "psk%d", i);
+        ini_puts("wifi_known", key, used ? w->known[i].passwd : NULL, SETTING_INI);
+    }
+}
+
 bool settings_get_bool(char *section, char *key, bool default_val) {
     char buf[128];
 
@@ -696,6 +742,7 @@ void settings_load(void) {
     ini_gets("wifi", "gateway", g_setting_defaults.wifi.gateway, g_setting.wifi.gateway, WIFI_NETWORK_MAX, SETTING_INI);
     ini_gets("wifi", "dns", g_setting_defaults.wifi.dns, g_setting.wifi.dns, WIFI_NETWORK_MAX, SETTING_INI);
     g_setting.wifi.rf_channel = ini_getl("wifi", "rf_channel", g_setting_defaults.wifi.rf_channel, SETTING_INI);
+    settings_wifi_known_load();
 
     //  no dial under video mode
     g_setting.ease.no_dial = fs_file_exists(NO_DIAL_FILE);

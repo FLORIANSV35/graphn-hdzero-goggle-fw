@@ -277,12 +277,18 @@ typedef struct {
 #define WIFI_PASSWD_MAX   64 // Includes NULL-Terminator
 #define WIFI_PASSWD_MIN   8  // Minimum characters allowed
 #define WIFI_CLIENTID_MAX 15 // Includes NULL-Terminator
+#define WIFI_KNOWN_MAX    8  // Client networks whose password the goggle keeps
 
 enum {
     WIFI_MODE_AP = 0,
     WIFI_MODE_STA,
     WIFI_MODE_COUNT
 };
+
+typedef struct {
+    char ssid[WIFI_SSID_MAX];
+    char passwd[WIFI_PASSWD_MAX]; // empty: an open network
+} wifi_known_t;
 
 typedef struct {
     bool enable;
@@ -296,6 +302,8 @@ typedef struct {
     char gateway[WIFI_NETWORK_MAX];
     char dns[WIFI_NETWORK_MAX];
     uint8_t rf_channel;
+    wifi_known_t known[WIFI_KNOWN_MAX]; // Client networks remembered, the last one used first
+    uint8_t known_count;
 } wifi_t;
 
 typedef struct {
@@ -405,6 +413,8 @@ void settings_reset(void);
 void settings_init(void);
 void settings_load(void);
 bool settings_open_app_log(void);
+void settings_wifi_known_load(void); // the remembered Client networks, from the ini (+ the one of an older version)
+void settings_wifi_known_save(void);
 bool settings_get_bool(char *section, char *key, bool default_val);
 int settings_put_bool(char *section, char *key, bool value);
 
