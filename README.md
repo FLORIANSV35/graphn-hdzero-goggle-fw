@@ -100,11 +100,19 @@ stock ExpressLRS Backpack is not enough for VTX control with this firmware.
 
 ### Module Bay: the goggle sets the analog module's channel (Goggle 1)
 
-**Goggle 1 only, not tested on hardware.** The dial (tune and confirm) and the ELRS backpack can set the channel
-of the analog receiver in the module bay, through the new **Module Bay** page. This work is by
-**Paul Kendall**: [pkendall64/hdzero-goggle, branch `analog-module-control`](https://github.com/pkendall64/hdzero-goggle/tree/analog-module-control),
-with the hardware mod described in his wiki page
-[Analog Module Backpack Control](https://github.com/pkendall64/hdzero-goggle/wiki/Analog-Module-Backpack-Control).
+**Goggle 1 only, not tested on hardware.** Not on the Goggle 2 or the Box Pro. The dial (tune and confirm) and
+the ELRS backpack can set the channel of the analog receiver in the module bay, through the **Module Bay** page.
+
+Credits:
+- **Paul Kendall** wrote the module control and the hardware mod:
+  [pkendall64/hdzero-goggle, branch `analog-module-control`](https://github.com/pkendall64/hdzero-goggle/tree/analog-module-control)
+  and the wiki page [Analog Module Backpack Control](https://github.com/pkendall64/hdzero-goggle/wiki/Analog-Module-Backpack-Control).
+- **juricabi** reworked it, added *Check Pins* and wrote the host tests:
+  [juricabi/hdzero-goggle-juricabi, branch `juricabi.1`](https://github.com/juricabi/hdzero-goggle-juricabi/tree/juricabi.1).
+  The code here is taken from that branch, without SteadyView X.
+
+This describes the code on `main`. The 26.12.30 release has an earlier version, without *Check Pins*, the status
+line or the automatic resume after WiFi.
 
 > ⚠️ **A hardware mod is required.** On a stock Goggle 1 no control signal reaches the module: flashing alone
 > changes nothing. You solder inside the module bay, **at your own risk**: a mistake can damage the goggles or
@@ -132,29 +140,45 @@ You need three thin wires (enamelled copper) and a fine-tip iron. Work with the 
 
 #### Before you solder
 
+**Check Pins** reads the three lines and their supply voltage without ever driving them. With the bay empty:
+
+1. **WiFi Module** off, and on the **Module Bay** page leave **Module** on **None**.
+2. Click **Check Pins**, wait a few seconds, click again. It shows for example `Pins 1 1 0, 3.3 V`.
+
+| Result | What it means |
+|---|---|
+| **3.3 V** | go on, with a 4.7 kΩ resistor in each wire |
+| **1.8 V** (orange) | do not wire a 5 V module without the level shifter described in juricabi's guide |
+| **? V** or *Not read: …* | the reason is shown; do not solder until it reads a voltage |
+
+The levels (`1 1 0`) mean nothing before the mod is fitted.
+
 - **These three lines go straight to the goggle's processor, and are also the WiFi bus.** pkendall64's mod
   uses bare wires. The [safety guide written by juricabi](https://github.com/juricabi/hdzero-goggle-juricabi/blob/HEAD/docs/module-bay-mod-safety.md)
   recommends a **4.7 kΩ resistor in each wire**, at the goggle-side pin, to protect them.
 - The same guide warns that these lines may work at **1.8 V** (deduced from the system files, not measured), in
-  which case a 5 V module needs a level shifter. Its *Check Pins* tool is part of juricabi's firmware, not of
-  this one.
+  which case a 5 V module needs a level shifter. Run **Check Pins** (below) before you solder.
 - Some modules drive these pins themselves (the guide gives the case of the Furious True-D with some
   firmwares). Read it before wiring one.
 - Insert or remove the module with the goggle off.
 
 #### In the menu
 
-| Receiver | What the goggle does | Mode |
+| Module | What the goggle does | Mode |
 |---|---|---|
-| **None** (default) | nothing, the pins are never touched | |
-| **Switch** | channels X1 to X8, for TBS Fusion and modules selected by the channel buttons of other goggles | |
-| **rapidFIRE** | sends band and channel | legacy, rapidFIRE 1, rapidFIRE 2 |
-| **Steadyview** | sends band and channel | Diversity, Mix 1-3 (goggles with the switched bay only) |
+| **None** (default) | nothing, the pins are never driven | |
+| **Switch (Fat Shark)** | channels CH1 to CH8 as a 3-bit code, for TBS Fusion and modules selected by the channel buttons of other goggles | Wiring A (standard) to F: which wire carries which bit |
+| **rapidFIRE** | sends band and channel | rapidFIRE 1, rapidFIRE 2, Legacy |
+| **SteadyView** | sends band and channel | Diversity, Mix 1-3 (goggles with the switched bay only) |
 
-Steadyview-X is not supported here: it needs a prebuilt kernel module without source.
+SteadyView X is not supported here: it needs a prebuilt kernel module (`soft_uart.ko`).
 
-**Keep WiFi off while you use it.** Module control stops as soon as WiFi is started (WiFi Module, WiFi Share or
-a network scan); switch WiFi off and restart the goggle to get it back.
+- The pins stay inputs for 2 seconds after every bay power-on, then the module is set up and gets its channel.
+- The **Status** line says what the goggle is doing. *Sending* means it sends the channel: it cannot know
+  whether the module receives it.
+- The module's channel is shown on the OSD, in the status bar and on the Source page.
+- **Module control pauses while WiFi runs** (WiFi Module, WiFi Share, network scan) and resumes afterwards: the
+  lines are also the WiFi bus.
 
 ### Theme system
 
