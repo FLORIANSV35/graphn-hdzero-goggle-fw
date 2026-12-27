@@ -39,6 +39,7 @@ so the firmware hides the ELRS and WiFi pages on it.
 | **Themes** (13) + round colour dots + pill-style menu | ✅ | ✅ | — | — |
 | **VTX control** through the ELRS backpack (sending the channel) | ✅ | ✅ | — (no backpack) | ✅ |
 | **Dial with the Expansion module**: selects the channel and sends it to the VTX, without tuning an internal receiver or interrupting the DVR | ✅ | ✅ | — | — (tunes its internal receiver, then sends the channel) |
+| **[Module Bay](#module-bay-the-goggle-sets-the-analog-modules-channel-goggle-1)**: the goggle sets the channel of an analog module (**needs soldering**) | ✅ (untested) | — | — | — |
 | **Playback**: action menu (Favorite, MP4, Remove, Info), sort by date, favourites folder, month history | ✅ | ✅ | ✅ | ✅ |
 | **.ts to .mp4 conversion** (index at the start, `hvc1`) | ✅ | ✅ | ✅ | ✅ |
 | **Startup** in 3 steps (Scan / Boot / Menu) | ✅ | ✅ | ✅ | ✅ |
@@ -96,6 +97,64 @@ stock ExpressLRS Backpack is not enough for VTX control with this firmware.
 - It is built **without a binding phrase**: after flashing, bind it yourself, as with any ExpressLRS backpack
   (enter your binding phrase on the backpack's WiFi configuration page, or use the bind button). Until then
   it will not pair with your TX module or goggles.
+
+### Module Bay: the goggle sets the analog module's channel (Goggle 1)
+
+**Goggle 1 only, not tested on hardware.** The dial (tune and confirm) and the ELRS backpack can set the channel
+of the analog receiver in the module bay, through the new **Module Bay** page. This work is by
+**Paul Kendall**: [pkendall64/hdzero-goggle, branch `analog-module-control`](https://github.com/pkendall64/hdzero-goggle/tree/analog-module-control),
+with the hardware mod described in his wiki page
+[Analog Module Backpack Control](https://github.com/pkendall64/hdzero-goggle/wiki/Analog-Module-Backpack-Control).
+
+> ⚠️ **A hardware mod is required.** On a stock Goggle 1 no control signal reaches the module: flashing alone
+> changes nothing. You solder inside the module bay, **at your own risk**: a mistake can damage the goggles or
+> the module.
+
+#### Soldering
+
+You need three thin wires (enamelled copper) and a fine-tip iron. Work with the goggle off and the bay board out.
+
+1. On the **2×10 connector that plugs into the goggle**, solder one wire to each of the three pins shown below
+   (labelled Pin 1, 2 and 3 after the module socket pin they go to).
+2. Route the wires to the other side of the board, clear of the screw heads and of where the module presses on
+   the board.
+3. Solder them to **pins 1, 2 and 3 of the 9-pin module socket**. Feed the Pin 2 wire under the socket and
+   solder it to the leg.
+4. **Steadyview (non-X) only:** pin 8 of the *module* is its RSSI output, while the bay has ground there.
+   Gently pry up the module connector's black plastic, evenly from both ends, desolder pin 8 and push the
+   plastic back. Without this, diversity and mix modes do not work properly.
+
+| Goggle-side connector | Module socket |
+|---|---|
+| <img src="https://user-images.githubusercontent.com/512740/222871212-501fdc95-3ad2-4755-8397-0f39fa480cfb.png" width="300"> | <img src="https://user-images.githubusercontent.com/512740/222871226-daae6215-8919-4412-bac8-daae1195ace4.png" width="400"> |
+
+*Photos: Paul Kendall, from the wiki page above.*
+
+#### Before you solder
+
+- **These three lines go straight to the goggle's processor, and are also the WiFi bus.** pkendall64's mod
+  uses bare wires. The [safety guide written by juricabi](https://github.com/juricabi/hdzero-goggle-juricabi/blob/HEAD/docs/module-bay-mod-safety.md)
+  recommends a **4.7 kΩ resistor in each wire**, at the goggle-side pin, to protect them.
+- The same guide warns that these lines may work at **1.8 V** (deduced from the system files, not measured), in
+  which case a 5 V module needs a level shifter. Its *Check Pins* tool is part of juricabi's firmware, not of
+  this one.
+- Some modules drive these pins themselves (the guide gives the case of the Furious True-D with some
+  firmwares). Read it before wiring one.
+- Insert or remove the module with the goggle off.
+
+#### In the menu
+
+| Receiver | What the goggle does | Mode |
+|---|---|---|
+| **None** (default) | nothing, the pins are never touched | |
+| **Switch** | channels X1 to X8, for TBS Fusion and modules selected by the channel buttons of other goggles | |
+| **rapidFIRE** | sends band and channel | legacy, rapidFIRE 1, rapidFIRE 2 |
+| **Steadyview** | sends band and channel | Diversity, Mix 1-3 (goggles with the switched bay only) |
+
+Steadyview-X is not supported here: it needs a prebuilt kernel module without source.
+
+**Keep WiFi off while you use it.** Module control stops as soon as WiFi is started (WiFi Module, WiFi Share or
+a network scan); switch WiFi off and restart the goggle to get it back.
 
 ### Theme system
 
