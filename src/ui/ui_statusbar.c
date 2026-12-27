@@ -1,3 +1,4 @@
+#include "module/module.h"
 #include "ui/ui_statusbar.h"
 
 #include <stdio.h>
@@ -70,7 +71,10 @@ static void statusbar_format_source(char *buf, size_t len) {
         snprintf(buf, len, "AV %s", _lang("In"));
     } else if (g_source_info.source == SOURCE_AV_MODULE) {
 #if defined(HDZGOGGLE)
-        snprintf(buf, len, "%s: %s", _lang("RF"), _lang("Analog"));
+        if (module_bay_controlled())
+            snprintf(buf, len, "%s: %s %s", _lang("RF"), _lang("Analog"), module_channel_name());
+        else
+            snprintf(buf, len, "%s: %s", _lang("RF"), _lang("Analog"));
 #else // BoxPro + G2: built-in analog, with channel and auto-detect tagging
         if (g_setting.source.auto_protocol_detect) {
             snprintf(buf, len, "%s: %s", _lang("RF"),

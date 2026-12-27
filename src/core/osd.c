@@ -1,3 +1,4 @@
+#include "module/module.h"
 #include "osd.h"
 
 #include <fcntl.h>
@@ -589,6 +590,11 @@ void osd_channel_show(bool bShow) {
         if (bShow) {
             color = lv_color_make(0xFF, 0xFF, 0xFF);
             snprintf(buf, sizeof(buf), "CH:%s", channel2str(g_source_info.source == SOURCE_HDZERO, g_setting.source.hdzero_band, ch));
+#if defined(HDZGOGGLE)
+            // the module bay's own list (CH1..CH8 for a Switch module)
+            if (g_source_info.source == SOURCE_AV_MODULE && module_bay_controlled())
+                snprintf(buf, sizeof(buf), "CH:%s", module_channel_name());
+#endif
             lv_obj_set_style_bg_opa(g_osd_hdzero.channel[is_fhd], 0, 0);
         }
     }

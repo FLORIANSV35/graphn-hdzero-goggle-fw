@@ -1,3 +1,4 @@
+#include "module/module.h"
 #include "page_source.h"
 
 #include <stdio.h>
@@ -240,7 +241,10 @@ void source_status_timer() {
     lv_label_set_text(label[0], buf);
 
 #if defined(HDZGOGGLE)
-    snprintf(buf, sizeof(buf), "%s: %s", _lang("Analog"), state2string(g_source_info.av_bay_status));
+    if (module_bay_controlled())
+        snprintf(buf, sizeof(buf), "%s %s: %s", _lang("Analog"), module_channel_name(), state2string(g_source_info.av_bay_status));
+    else
+        snprintf(buf, sizeof(buf), "%s: %s", _lang("Analog"), state2string(g_source_info.av_bay_status));
 #elif defined(HDZBOXPRO)
     snprintf(buf, sizeof(buf), "%s: %s", _lang("Analog"), channel2str(0, 0, g_setting.source.analog_channel));
 #elif defined(HDZGOGGLE2)

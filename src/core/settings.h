@@ -376,8 +376,9 @@ typedef struct {
 // setting: the module's own mode (rapidFIRE: 0 legacy, 1 rapidFIRE 1, 2 rapidFIRE 2;
 // Steadyview: 0 diversity, 1-3 mix modes).
 typedef struct {
-    uint8_t type;
-    uint8_t setting;
+    int type;
+    int setting;
+    int channel; // Goggle 2 path of module.c, only built by the host tests
 } setting_module_t;
 
 typedef struct {

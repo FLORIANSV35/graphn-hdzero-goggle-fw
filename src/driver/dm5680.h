@@ -46,6 +46,8 @@ void DM5680_SetBB(uint8_t on);
 void DM5680_ResetHDMI_RX(uint8_t on);
 void DM5680_ResetHDMI_TX(uint8_t on);
 void DM5680_ExternalAnalog_Power(uint8_t on);
+// Off 70 ms, while_off(), on again; false when the bay is not on (SteadyView mode set).
+bool DM5680_ExternalAnalog_PowerCycle(void (*while_off)(void));
 void DM5680_InternalAnalog_Power(uint8_t on);
 void DM5680_ResetRF(uint8_t on);
 void DM5680_SetBR(uint8_t on);

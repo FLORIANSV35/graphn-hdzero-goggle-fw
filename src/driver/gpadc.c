@@ -2,6 +2,8 @@
 
 #if defined(HDZBOXPRO) || defined(HDZGOGGLE2)
 
+#include <fcntl.h>
+#include <sys/file.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,7 +46,13 @@ int gpdac0_get() {
 #endif
 
     sprintf(buf, "awr 0x05070080 > %s", ADC0_FILE);
+    // one lock for every user of the SoC register dump (see util/system.c)
+    int lock_fd = open("/tmp/.sunxi_dump.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (lock_fd >= 0)
+        flock(lock_fd, LOCK_EX);
     system(buf);
+    if (lock_fd >= 0)
+        close(lock_fd);
     usleep(10 * 1000); // 10ms
 
     FILE *file;

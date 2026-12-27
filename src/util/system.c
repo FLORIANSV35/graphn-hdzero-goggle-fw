@@ -1,5 +1,8 @@
 #include "system.h"
 
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 #include <libgen.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -7,6 +10,19 @@
 
 #include "log/log.h"
 #include "util/filesystem.h"
+
+// aww / awr go through the one address latch of /sys/class/sunxi_dump, which the module bay
+// (src/module/module.c) reads registers from too: one lock for all.
+static int sunxi_dump_lock(const char *command) {
+    if (strncmp(command, "aww ", 4) != 0 && strncmp(command, "awr ", 4) != 0)
+        return -1;
+    int fd = open("/tmp/.sunxi_dump.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (fd >= 0 && flock(fd, LOCK_EX) != 0) {
+        close(fd);
+        fd = -1;
+    }
+    return fd;
+}
 
 int system_exec(const char *command) {
     LOGI("System Execute: %s", command);
@@ -21,7 +37,11 @@ int system_exec(const char *command) {
     LOGI("  [emulator] not executed (host-safe no-op)");
     return 0;
 #else
-    return system(command);
+    const int lock_fd = sunxi_dump_lock(command);
+    const int ret = system(command);
+    if (lock_fd >= 0)
+        close(lock_fd);
+    return ret;
 #endif
 }
 

@@ -339,6 +339,17 @@ static void page_wifi_update_settings() {
     if (!page_wifi_bootup_pending) {
         system_script(WIFI_OFF);
     }
+
+    // The WiFi chip's SDIO bus is on the Goggle 1 module bay lines: module control lets go of
+    // them before WiFi starts, and takes them again once it is off.
+    module_wifi_hold(false);
+    if (!module_wifi_changed()) {
+        LOGE("WiFi not started: the module bay still holds its lines");
+        g_setting.wifi.enable = false;
+        settings_put_bool("wifi", "enable", false);
+        btn_group_set_sel(&page_wifi.page_1.enable.button, 1);
+        module_wifi_changed();
+    }
     page_wifi_update_services();
     page_wifi_activate_services();
 }
@@ -348,7 +359,6 @@ static void page_wifi_update_settings() {
  */
 static void page_wifi_activate_services() {
     if (g_setting.wifi.enable) {
-        module_close(); // the Goggle 1 module bay lines are the WiFi bus
         if (g_app_state == APP_STATE_MAINMENU) {
 #if defined(HDZGOGGLE) || defined(HDZGOGGLE2)
             dvr_update_vi_conf(VR_1080P30);
@@ -391,7 +401,11 @@ void wifi_share_start(void) {
     if (wifi_share_running)
         return;
 
-    module_close(); // the Goggle 1 module bay lines are the WiFi bus
+    if (!module_wifi_hold(true)) {
+        LOGE("WiFi Share not started: the module bay still holds its lines");
+        module_wifi_hold(false);
+        return;
+    }
     wifi_share_was_on = g_setting.wifi.enable;
     wifi_share_was_host = (g_setting.wifi.mode == WIFI_MODE_AP);
 
@@ -426,6 +440,7 @@ void wifi_share_stop(void) {
         if (wifi_share_was_on) // it was a Client: reconnect it
             system_script(WIFI_STA_ON);
     }
+    module_wifi_hold(false);
 }
 
 /**
@@ -807,6 +822,7 @@ static void page_wifi_restore_after_scan() {
     system_script(WIFI_OFF);
     page_wifi_update_services();
     page_wifi_activate_services();
+    module_wifi_hold(false);
 }
 
 static void page_wifi_scan_begin() {
@@ -836,8 +852,7 @@ static void page_wifi_scan_begin() {
     p->count = 0;
     p->entering_pw = false;
     page_wifi_show_networks();
-    module_close(); // the Goggle 1 module bay lines are the WiFi bus
-    if (wifi_scan_start(WIFI_OFF " > /tmp/wlan_stop.log 2>&1; " WIFI_SCAN_ON " > /tmp/wlan_scan.log 2>&1")) {
+    if (module_wifi_hold(true) && wifi_scan_start(WIFI_OFF " > /tmp/wlan_stop.log 2>&1; " WIFI_SCAN_ON " > /tmp/wlan_scan.log 2>&1")) {
         p->scanning = true;
         page_wifi_set_status(_lang("Scanning..."));
     } else {

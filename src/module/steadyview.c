@@ -1,17 +1,15 @@
-#include "steadyview.h"
-
-#if defined(HDZGOGGLE)
-
-#include <stdbool.h>
-#include <stdint.h>
+#if defined(HDZGOGGLE) || defined(MODULE_BAY_HOST_TEST)
 #include <unistd.h>
+
+#include <log/log.h>
 
 #include "core/common.hh"
 #include "core/settings.h"
 
-#include "driver/dm5680.h"
+#include "driver/hardware.h"
 
 #include "softspi.h"
+#include "steadyview.h"
 
 
 #define RX5808_READ_CTRL_BIT      0x00
@@ -32,11 +30,6 @@ static const uint16_t frequencyTable[48] = {
     5362, 5399, 5436, 5473, 5510, 5547, 5584, 5621  // L
 };
 
-// DM5680_ExternalAnalog_Power(): 0 = module powered, 1 = off (as in Analog_Module_Power() and go_sleep()).
-static void bay_power(bool on) {
-    DM5680_ExternalAnalog_Power(on ? 0U : 1U);
-}
-
 static int current_channel = -1;
 static steadyview_mix_mode_t mix_mode = -1;
 
@@ -45,8 +38,6 @@ static void rtc6705WriteRegister(uint32_t data);
 static uint32_t rtc6705ReadRegister(uint8_t read);
 
 static void steadyview_set_channel(int index) {
-    if (index < 0 || index >= 48)
-        return;
     uint16_t f = frequencyTable[index];
     uint32_t data = ((((f - 479) / 2) / 32) << 7) | (((f - 479) / 2) % 32);
     uint32_t newRegisterData = SYNTHESIZER_REG_B | (RX5808_WRITE_CTRL_BIT << 4) | (data << 5);
@@ -60,21 +51,34 @@ static void steadyview_set_channel(int index) {
     current_channel = index;
 }
 
-void steadyview_set_mixmode(steadyview_mix_mode_t mode) {
+// The SteadyView reads its mix mode from CLK/DAT as it powers up.  This mode-set
+// pulse is the one bay power-on with the pins driven, by the protocol: it happens
+// only with Module = SteadyView, from its set-up (itself >= MODULE_BOOT_MS after the
+// bay's power-on) or a Mode change.  Every other power-on keeps the pins inputs.
+static void set_mode_pins(void) {
+    softspi_set_pin(SOFTSPI_CLK, mix_mode & 0x01);
+    softspi_set_pin(SOFTSPI_DAT, mix_mode & 0x02);
+}
+
+static void steadyview_set_mixmode(steadyview_mix_mode_t mode) {
     mix_mode = mode;
 
-    // The module reads its mode lines when it powers up: power it off, set the lines, power it on.
-    bay_power(false);
-    usleep(70000);
-    softspi_set_pin(SOFTSPI_CLK, mode & 0x01);
-    softspi_set_pin(SOFTSPI_DAT, mode & 0x02);
-    usleep(50);
-    bay_power(true);
-    usleep(100000);
+    // bay off 70 ms, the mode pins set at its end, bay on: done by the bay power
+    // owner (hardware-goggle*.c), which keeps its power thread waiting meanwhile
+    if (!external_analog_power_cycle(set_mode_pins)) {
+        if (module_abort_requested())
+            return; // the bay was switched off: the pins are released next
+        LOGW("steadyview: no bay power switch (batch 1), mix mode %d not latched", mode);
+        set_mode_pins();
+    }
+    // (abort points: the waits; a release request ends the mode set there)
+    if (!module_sleep_ms(100))
+        return;
 
     softspi_set_pin(SOFTSPI_CLK, 0);
     softspi_set_pin(SOFTSPI_DAT, 1);
-    usleep(505000);
+    if (!module_sleep_ms(505))
+        return;
 
     uint16_t f = frequencyTable[current_channel];
     uint32_t data = ((((f - 479) / 2) / 32) << 7) | (((f - 479) / 2) % 32);
@@ -89,20 +93,24 @@ void steadyview_set_mixmode(steadyview_mix_mode_t mode) {
 }
 
 static void steadyview_set_mode() {
-    current_channel = g_setting.source.analog_channel - 1;
-    if (current_channel < 0 || current_channel >= 48)
-        current_channel = 0;
+    // the mode sequence ends with the channel register (the worker sends the channel
+    // again afterwards; steadyview_set_channel() skips it when it reads back the same)
+    current_channel = module_current_channel();
     steadyview_set_mixmode(g_setting.module.setting);
 }
 
 static void steadyview_init() {
+    softspi_init();
 
-    usleep(50000);
+    if (!module_sleep_ms(50))
+        return;
     softspi_set_pin(SOFTSPI_CLK, 0);
     softspi_set_pin(SOFTSPI_CS, 1);
     softspi_set_pin(SOFTSPI_DAT, 1);
-    usleep(100000);
-    // The mode is sent by module_apply() when the analog source starts: it power-cycles the module.
+    if (!module_sleep_ms(100))
+        return;
+
+    steadyview_set_mode();
 }
 
 static void steadyview_close() {
@@ -149,22 +157,22 @@ static uint32_t rtc6705ReadRegister(uint8_t read) {
         softspi_set_pin(SOFTSPI_CLK, 0);
     }
 
-    // Change pin back to output
-    softspi_set_direction(SOFTSPI_OUTPUT);
-
+    // CS up first: the RTC6705 stops driving DATA; only then the goggle drives it again,
+    // straight to its idle high (no low step, no moment with both driving it)
     softspi_set_pin(SOFTSPI_CS, 1);
-    softspi_set_pin(SOFTSPI_DAT, 1);
+    softspi_drive_pin(SOFTSPI_DAT, 1);
 
     return registerData;
 }
 
 module_def_t steadyview_module = {
-    48,
-    module_standard_channel_name,
-    steadyview_init,
-    steadyview_close,
-    steadyview_set_channel,
-    steadyview_set_mode
+    .num_channels = 48,
+    .name = module_standard_channel_name,
+    .init = steadyview_init,
+    .close = steadyview_close,
+    .set_channel = steadyview_set_channel,
+    .set_mode = steadyview_set_mode,
+    .mode_names = "Diversity\nMix 1\nMix 2\nMix 3",
+    .boot_resend_ms = 0,
 };
-
 #endif

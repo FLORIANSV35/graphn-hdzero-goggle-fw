@@ -498,7 +498,7 @@ void tune_channel(uint8_t action) {
 #if defined(HDZGOGGLE)
                 else {
                     // Module bay receiver controlled by the goggle (no-op when none is selected).
-                    module_set_channel(g_setting.source.analog_channel);
+                    module_channel_changed();
                 }
 #endif
                 bool const send_msp = action == DIAL_KEY_PRESS ||

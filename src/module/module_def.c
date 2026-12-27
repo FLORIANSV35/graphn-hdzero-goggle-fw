@@ -1,6 +1,5 @@
+#if defined(HDZGOGGLE) || defined(MODULE_BAY_HOST_TEST)
 #include "module_def.h"
-
-#if defined(HDZGOGGLE)
 
 static char *module_standard_channels[] = {
     "A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8",
@@ -12,7 +11,8 @@ static char *module_standard_channels[] = {
 };
 
 char *module_standard_channel_name(int channel) {
+    if (channel < 0 || channel >= (int)(sizeof(module_standard_channels) / sizeof(module_standard_channels[0])))
+        return "";
     return module_standard_channels[channel];
 }
-
 #endif

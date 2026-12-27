@@ -1,6 +1,6 @@
-#include "softspi.h"
-
-#if defined(HDZGOGGLE)
+#if defined(HDZGOGGLE) || defined(MODULE_BAY_HOST_TEST)
+#include "core/common.hh"
+#include "core/defines.h"
 
 #include <fcntl.h>
 #include <stdio.h>
@@ -8,90 +8,120 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include <log/log.h>
-
-#include "core/defines.h"
-#include "driver/gpio.h"
 #include "util/filesystem.h"
 
-static const int pin_gpio[3] = {GPIO_MODULE_CLK, GPIO_MODULE_DAT, GPIO_MODULE_CS};
+#include "softspi.h"
 
-static int pins_fd[3] = {-1, -1, -1};
-static int dat_dir_fd = -1;
+// sysfs GPIO (utilities/module_bay_test/test_softspi.c points it at a directory of its own)
+#ifndef SOFTSPI_GPIO_SYSFS
+#define SOFTSPI_GPIO_SYSFS "/sys/class/gpio"
+#endif
 
-static int open_value(int gpio) {
-    char buf[64];
-    snprintf(buf, sizeof(buf), "/sys/class/gpio/gpio%d/value", gpio);
-    return open(buf, O_RDWR);
+static const int pins_gpio[SOFTSPI_PINS] = {GPIO_MODULE_CLK, GPIO_MODULE_DAT, GPIO_MODULE_CS};
+static int pins_fd[SOFTSPI_PINS] = {-1, -1, -1};
+static int dir_fd[SOFTSPI_PINS] = {-1, -1, -1};
+
+static int open_attr(int gpio, const char *attr, int flags) {
+    char buf[128];
+    snprintf(buf, sizeof(buf), SOFTSPI_GPIO_SYSFS "/gpio%d/%s", gpio, attr);
+    return open(buf, flags | O_CLOEXEC);
 }
 
-static void release_gpio(int gpio) {
-    char buf[64];
-    snprintf(buf, sizeof(buf), "/sys/class/gpio/gpio%d/direction", gpio);
-    fs_printf(buf, "in"); // unexporting alone would leave the line driven
-    fs_printf("/sys/class/gpio/unexport", "%d", gpio);
-}
-
-bool softspi_is_open(void) {
-    return pins_fd[SOFTSPI_CLK] >= 0 && pins_fd[SOFTSPI_DAT] >= 0 && pins_fd[SOFTSPI_CS] >= 0;
-}
-
-void softspi_close(void) {
-    if (dat_dir_fd >= 0) {
-        close(dat_dir_fd);
-        dat_dir_fd = -1;
-    }
-    for (int i = 0; i < 3; i++) {
-        if (pins_fd[i] >= 0) {
-            close(pins_fd[i]);
-            pins_fd[i] = -1;
-            release_gpio(pin_gpio[i]);
-        }
+static void write_attr(int fd, const char *text) {
+    if (fd < 0)
+        return;
+    lseek(fd, 0, SEEK_SET);
+    if (write(fd, text, strlen(text)) < 0) {
+        // nothing to do about it here; the pin keeps its last state
     }
 }
 
-bool softspi_init(void) {
-    softspi_close();
-
-    for (int i = 0; i < 3; i++) {
-        gpio_open(pin_gpio[i]); // export + direction out
-        pins_fd[i] = open_value(pin_gpio[i]);
+bool softspi_open() {
+#ifdef EMULATOR_BUILD
+    return false;
+#else
+    bool ok = true;
+    for (int i = 0; i < SOFTSPI_PINS; i++) {
         if (pins_fd[i] < 0) {
-            LOGE("module bay: GPIO %d cannot be claimed", pin_gpio[i]);
-            softspi_close();
-            return false;
+            // (fails with EBUSY if still exported from an earlier run: that is fine)
+            fs_printf(SOFTSPI_GPIO_SYSFS "/export", "%d", pins_gpio[i]);
+            pins_fd[i] = open_attr(pins_gpio[i], "value", O_RDWR);
+            dir_fd[i] = open_attr(pins_gpio[i], "direction", O_RDWR);
         }
+        ok = ok && pins_fd[i] >= 0 && dir_fd[i] >= 0;
     }
+    return ok;
+#endif
+}
 
-    char buf[64];
-    snprintf(buf, sizeof(buf), "/sys/class/gpio/gpio%d/direction", GPIO_MODULE_DAT);
-    dat_dir_fd = open(buf, O_WRONLY);
-    return true;
+void softspi_init() {
+    softspi_open();
+    softspi_drive_all(0);
+}
+
+void softspi_drive_all(int level) {
+    for (int i = 0; i < SOFTSPI_PINS; i++)
+        write_attr(dir_fd[i], level ? "high" : "low");
+}
+
+void softspi_drive_pin(softspi_pin_t pin, int level) {
+    write_attr(dir_fd[pin], level ? "high" : "low");
+}
+
+void softspi_float_all() {
+    for (int i = 0; i < SOFTSPI_PINS; i++)
+        write_attr(dir_fd[i], "in");
+}
+
+void softspi_release_gpio(int port_num) {
+#ifndef EMULATOR_BUILD
+    char buf[128];
+    // input first: a pin left driving high would feed an unpowered module through
+    // its input protection diodes while the bay power is off
+    fs_printf(SOFTSPI_GPIO_SYSFS "/export", "%d", port_num);
+    snprintf(buf, sizeof(buf), SOFTSPI_GPIO_SYSFS "/gpio%d/direction", port_num);
+    fs_printf(buf, "in");
+    fs_printf(SOFTSPI_GPIO_SYSFS "/unexport", "%d", port_num);
+#else
+    (void)port_num;
+#endif
+}
+
+void softspi_close() {
+    for (int i = 0; i < SOFTSPI_PINS; i++) {
+        if (pins_fd[i] < 0 && dir_fd[i] < 0)
+            continue;
+        write_attr(dir_fd[i], "in");
+        if (dir_fd[i] >= 0)
+            close(dir_fd[i]);
+        if (pins_fd[i] >= 0)
+            close(pins_fd[i]);
+        dir_fd[i] = -1;
+        pins_fd[i] = -1;
+        fs_printf(SOFTSPI_GPIO_SYSFS "/unexport", "%d", pins_gpio[i]);
+    }
 }
 
 void softspi_set_pin(softspi_pin_t pin, int value) {
     if (pins_fd[pin] < 0)
         return;
-    ssize_t r = write(pins_fd[pin], value ? "1" : "0", 1);
-    (void)r;
+    if (write(pins_fd[pin], value ? "1" : "0", 1) < 0) {
+        // see write_attr()
+    }
 }
 
 int softspi_get_pin(softspi_pin_t pin) {
-    char buf[1] = {0};
+    uint8_t buf[1] = {'0'};
     if (pins_fd[pin] < 0)
         return 0;
     lseek(pins_fd[pin], 0, SEEK_SET);
-    ssize_t r = read(pins_fd[pin], buf, 1);
-    (void)r;
+    if (read(pins_fd[pin], buf, 1) != 1)
+        return 0;
     return buf[0] == '1';
 }
 
 void softspi_set_direction(softspi_direction_t direction) {
-    if (dat_dir_fd < 0)
-        return;
-    lseek(dat_dir_fd, 0, SEEK_SET);
-    ssize_t r = direction == SOFTSPI_OUTPUT ? write(dat_dir_fd, "out\n", 4) : write(dat_dir_fd, "in\n", 3);
-    (void)r;
+    // "out" drives low first, as before (the RTC6705 read turns DAT around)
+    write_attr(dir_fd[SOFTSPI_DAT], direction == SOFTSPI_OUTPUT ? "out" : "in");
 }
-
 #endif
