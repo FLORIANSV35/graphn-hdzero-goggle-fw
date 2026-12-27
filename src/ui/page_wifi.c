@@ -24,6 +24,7 @@
 #include "core/dvr.h"
 #include "core/wifi_net.h"
 #include "lang/language.h"
+#include "module/module.h"
 #include "ui/page_common.h"
 #include "ui/ui_attribute.h"
 #include "ui/ui_keyboard.h"
@@ -347,6 +348,7 @@ static void page_wifi_update_settings() {
  */
 static void page_wifi_activate_services() {
     if (g_setting.wifi.enable) {
+        module_close(); // the Goggle 1 module bay lines are the WiFi bus
         if (g_app_state == APP_STATE_MAINMENU) {
 #if defined(HDZGOGGLE) || defined(HDZGOGGLE2)
             dvr_update_vi_conf(VR_1080P30);
@@ -389,6 +391,7 @@ void wifi_share_start(void) {
     if (wifi_share_running)
         return;
 
+    module_close(); // the Goggle 1 module bay lines are the WiFi bus
     wifi_share_was_on = g_setting.wifi.enable;
     wifi_share_was_host = (g_setting.wifi.mode == WIFI_MODE_AP);
 
@@ -833,6 +836,7 @@ static void page_wifi_scan_begin() {
     p->count = 0;
     p->entering_pw = false;
     page_wifi_show_networks();
+    module_close(); // the Goggle 1 module bay lines are the WiFi bus
     if (wifi_scan_start(WIFI_OFF " > /tmp/wlan_stop.log 2>&1; " WIFI_SCAN_ON " > /tmp/wlan_scan.log 2>&1")) {
         p->scanning = true;
         page_wifi_set_status(_lang("Scanning..."));

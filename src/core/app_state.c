@@ -23,6 +23,7 @@
 #include "ui/ui_main_menu.h"
 #include "ui/ui_porting.h"
 #include "util/system.h"
+#include "module/module.h"
 
 app_state_t g_app_state = APP_STATE_MAINMENU;
 
@@ -160,6 +161,12 @@ void app_switch_to_analog(bool is_av_in) {
     dvr_enable_line_out(true);
 
     sleep(1);
+#if defined(HDZGOGGLE)
+    // The module bay receiver was just powered: give it its channel and mode (no-op when none is
+    // selected for the bay).
+    if (!is_av_in)
+        module_apply();
+#endif
     system_script(REC_STOP_LIVE);
 
     struct timespec t1;

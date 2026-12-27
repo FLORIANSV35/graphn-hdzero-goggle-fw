@@ -371,6 +371,15 @@ typedef struct {
     uint16_t calib_max;
 } setting_analog_rssi_t;
 
+// External analog receiver in the module bay of the Goggle 1, controlled over the bay lines
+// (see module/module.h). type: 0 = not controlled, 1 = switch, 2 = rapidFIRE, 3 = Steadyview.
+// setting: the module's own mode (rapidFIRE: 0 legacy, 1 rapidFIRE 1, 2 rapidFIRE 2;
+// Steadyview: 0 diversity, 1-3 mix modes).
+typedef struct {
+    uint8_t type;
+    uint8_t setting;
+} setting_module_t;
+
 typedef struct {
     setting_scan_t scan;
     setting_fan_t fans;
@@ -389,6 +398,7 @@ typedef struct {
     setting_storage_t storage;
     language_t language;
     setting_analog_rssi_t analog_rssi;
+    setting_module_t module;
     uint8_t ui_theme; // index into the ui_theme.c table (Goggle / Goggle2 only)
     bool has_all_features;
 } setting_t;

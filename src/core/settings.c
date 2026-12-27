@@ -301,6 +301,10 @@ const setting_t g_setting_defaults = {
         .calib_min = 1600,
         .calib_max = 2100,
     },
+    .module = {
+        .type = 0,
+        .setting = 0,
+    },
     .has_all_features = true,
 };
 
@@ -777,6 +781,14 @@ void settings_load(void) {
              g_setting.analog_rssi.calib_max);
     }
 #endif
+
+    // module bay (Goggle 1 external analog receiver)
+    g_setting.module.type = ini_getl("module", "type", g_setting_defaults.module.type, SETTING_INI);
+    g_setting.module.setting = ini_getl("module", "setting", g_setting_defaults.module.setting, SETTING_INI);
+    if (g_setting.module.type > 3) // 4 was Steadyview-X in the original work, not supported here
+        g_setting.module.type = 0;
+    if (g_setting.module.setting > 3)
+        g_setting.module.setting = 0;
 
     // language
     if (!language_config()) {

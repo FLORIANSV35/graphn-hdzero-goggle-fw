@@ -57,6 +57,8 @@
 #include "ui/ui_vchip.h"
 #include "ui/ui_porting.h"
 
+#include "module/module.h"
+
 ///////////////////////////////////////////////////////////////////////////////
 // Tune channel on video mode
 #define TUNER_TIMER_LEN 30
@@ -493,6 +495,12 @@ void tune_channel(uint8_t action) {
                     dvr_cmd(DVR_STOP);
                     rtc6715.set_ch(g_setting.source.analog_channel - 1);
                 }
+#if defined(HDZGOGGLE)
+                else {
+                    // Module bay receiver controlled by the goggle (no-op when none is selected).
+                    module_set_channel(g_setting.source.analog_channel);
+                }
+#endif
                 bool const send_msp = action == DIAL_KEY_PRESS ||
                                       (action == DIAL_KEY_CLICK && g_setting.elrs.auto_send_vtx);
                 if (send_msp && msp_channel_update()) {

@@ -117,6 +117,7 @@ file(GLOB SRC_FILES_UTIL "src/util/*.c" "src/util/*.h")
 file(GLOB SRC_FILES_PLAYER "src/player/*.c" "src/player/*.h")
 file(GLOB SRC_FILES_EMULATOR "src/emulator/*.c" "src/emulator/*.h")
 file(GLOB SRC_FILES_LANG "src/lang/*.c" "src/lang/*.h")
+file(GLOB SRC_FILES_MODULE "src/module/*.c" "src/module/*.h")
 file(GLOB SRC_FILES_PLATFORM "src/platform/*.c" "src/platform/*.h")
 
 # Per-target driver swaps: the emulator provides its own implementations of certain
@@ -153,6 +154,7 @@ set(SRC_FILES
 	${SRC_FILES_BMI}
 	${SRC_FILES_UTIL}
 	${SRC_FILES_LANG}
+	${SRC_FILES_MODULE}
 	${SRC_FILES_PLATFORM}
 )
 

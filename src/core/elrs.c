@@ -71,6 +71,7 @@ static inline int compat_sem_timedwait(sem_t *sem, const struct timespec *abs_ti
 #include "driver/hardware.h"
 #include "driver/rtc.h"
 #include "driver/uart.h"
+#include "module/module.h"
 #include "ui/page_common.h"
 #include "ui/page_scannow.h"
 #include "ui/page_version.h"
@@ -246,6 +247,9 @@ static void change_channel_analog(uint8_t const channel) {
         if (g_setting.source.analog_channel != channel) {
             g_setting.source.analog_channel = channel;
             ini_putl("source", "analog_channel", g_setting.source.analog_channel, SETTING_INI);
+#if defined(HDZGOGGLE)
+            module_set_channel(channel); // module bay receiver controlled by the goggle, if any
+#endif
         }
         channel_osd_mode = CHANNEL_SHOWTIME;
         return;
