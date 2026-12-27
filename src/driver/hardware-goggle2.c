@@ -1301,6 +1301,12 @@ static bool analog_module_is_external(void) {
            !g_setting.source.auto_protocol_detect;
 }
 
+// The expansion module is to be powered: in use, or a button may switch to it ("Switch").
+static bool analog_module_is_wanted(void) {
+    return !g_setting.source.auto_protocol_detect &&
+           (g_setting.source.analog_switch || g_setting.source.analog_module == SETTING_SOURCES_ANALOG_MODULE_EXTERNAL);
+}
+
 void Analog_Module_Power(bool ForceSet) {
     // Batch 2 goggles only
     if (getHwRevision() >= HW_REV_2) {
@@ -1308,7 +1314,7 @@ void Analog_Module_Power(bool ForceSet) {
         // internal rtc6715 is used instead, so the expansion module stays off.
         // Dual (auto_protocol_detect) always uses the Built-in receiver, so the
         // expansion module stays off there too regardless of the setting.
-        if (!analog_module_is_external()) {
+        if (!analog_module_is_wanted()) {
             Analog_Module_Power_State = 1;
         } else if (g_setting.power.power_ana == 0) {
             // "On": power the expansion module as soon as Expansion is selected
@@ -1330,7 +1336,7 @@ void Analog_Module_Power(bool ForceSet) {
 // boots while the display, OSD and recorder are being switched. Analog_Module_Power()
 // otherwise only powers it once the source is marked active, after the whole switch.
 void Analog_Module_Power_Prepare(void) {
-    if (getHwRevision() >= HW_REV_2 && analog_module_is_external()) {
+    if (getHwRevision() >= HW_REV_2 && analog_module_is_wanted()) {
         Analog_Module_Power_State = 0;
         if (Analog_Module_Power_State_Last != Analog_Module_Power_State) {
             Analog_Module_Power_State_Last = Analog_Module_Power_State;

@@ -12,6 +12,9 @@ extern page_pack_t pp_source;
 
 void source_status_timer();
 void source_toggle();
+#if defined(HDZGOGGLE2)
+void analog_receiver_switch();
+#endif
 void source_cycle();
 #if defined(HDZBOXPRO) || defined(HDZGOGGLE2)
 // Probes both protocols at the current channel and enters video on whichever

@@ -23,6 +23,7 @@
 #include "lang/language.h"
 #include "ui/page_common.h"
 #include "ui/page_scannow.h"
+#include "ui/ui_image_setting.h"
 #include "ui/ui_main_menu.h"
 #include "ui/ui_porting.h"
 #include "ui/ui_statusbar.h"
@@ -185,8 +186,8 @@ static lv_obj_t *page_source_create(lv_obj_t *parent, panel_arr_t *arr) {
         settings_put_bool("source", "analog_auto", true);
     }
 #elif defined(HDZGOGGLE2)
-    create_btn_group_item(&btn_group0, cont, 2, _lang("Analog Module"), _lang("Built-in"), _lang("Expansion"), "", "", ROW_ANALOG_MODULE);
-    btn_group_set_sel(&btn_group0, g_setting.source.analog_module);
+    create_btn_group_item(&btn_group0, cont, 3, _lang("Analog Module"), _lang("Built-in"), _lang("Expansion"), _lang("Switch"), "", ROW_ANALOG_MODULE);
+    btn_group_set_sel(&btn_group0, g_setting.source.analog_switch ? 2 : g_setting.source.analog_module);
 #endif
 
     create_btn_group_item(&btn_group3, cont, 2, _lang("Analog Ratio"), _lang("4:3"), _lang("16:9"), "", "", ROW_ANALOG_RATIO);
@@ -467,6 +468,36 @@ void source_toggle() {
     Analog_Module_Power(0);
 }
 
+#if defined(HDZGOGGLE2)
+// Button action, Analog Module = "Switch": swaps the built-in receiver and the expansion module while
+// watching analog. Both feed the same video input and the built-in one covers the module while it is on,
+// so only its power changes; the expansion module stays powered and needs no boot.
+void analog_receiver_switch() {
+    if (!g_setting.source.analog_switch || g_setting.source.auto_protocol_detect ||
+        g_source_info.source != SOURCE_AV_MODULE)
+        return;
+
+    beep_dur(BEEP_SHORT);
+    const bool to_builtin = g_setting.source.analog_module == SETTING_SOURCES_ANALOG_MODULE_EXTERNAL;
+    g_setting.source.analog_module = to_builtin ? SETTING_SOURCES_ANALOG_MODULE_INTERNAL
+                                                : SETTING_SOURCES_ANALOG_MODULE_EXTERNAL;
+    ini_putl("source", "analog_module", g_setting.source.analog_module, SETTING_INI);
+    LOGI("analog receiver switch: %s", to_builtin ? "built-in" : "expansion");
+
+    if (to_builtin) {
+        rtc6715.init(1, g_setting.record.audio_source == SETTING_RECORD_AUDIO_SOURCE_AV_IN);
+        rtc6715.set_ch(g_setting.source.analog_channel - 1);
+        scan_core_notify_analog_powered_on();
+    } else {
+        rtc6715.init(0, 0);
+        scan_core_notify_analog_powered_off();
+    }
+    Analog_Module_Power(0);
+    ims_apply_sharpness();
+    channel_osd_mode = CHANNEL_SHOWTIME;
+}
+#endif
+
 void source_cycle() {
     beep_dur(BEEP_SHORT);
     switch (g_source_info.source) {
@@ -517,8 +548,13 @@ static void page_source_on_click(uint8_t key, int sel) {
 #if defined(HDZGOGGLE2)
     case ROW_ANALOG_MODULE:
         btn_group_toggle_sel(&btn_group0);
-        g_setting.source.analog_module = btn_group_get_sel(&btn_group0);
-        ini_putl("source", "analog_module", g_setting.source.analog_module, SETTING_INI);
+        // "Switch" keeps the receiver in use; a button swaps it from the video.
+        g_setting.source.analog_switch = btn_group_get_sel(&btn_group0) == 2;
+        settings_put_bool("source", "analog_switch", g_setting.source.analog_switch);
+        if (!g_setting.source.analog_switch) {
+            g_setting.source.analog_module = btn_group_get_sel(&btn_group0);
+            ini_putl("source", "analog_module", g_setting.source.analog_module, SETTING_INI);
+        }
         break;
 #endif
     case ROW_ANALOG_RATIO:

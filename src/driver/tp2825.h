@@ -16,6 +16,9 @@ void TP2825_init(bool is_av_in, bool is_pal);
 void TP2825_Switch_Mode(bool is_pal);
 void TP2825_Switch_CH(bool is_av_in);
 void TP2825_Set_Clamp(int idx);
+#if defined(HDZGOGGLE2)
+uint8_t TP2825_default_sharpness(void);
+#endif
 
 void TP2825_Set_Pclk(uint8_t inv);
 

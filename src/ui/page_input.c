@@ -66,6 +66,9 @@ static const action_t btnActions[] = {
     {.id = 8, .name = "Toggle source", .functionPtr = &source_toggle},
     {.id = 9, .name = "Cycle source", .functionPtr = &source_cycle},
     {.id = 11, .name = "Send VTX", .functionPtr = &elrs_send_vtx},
+#if defined(HDZGOGGLE2)
+    {.id = 12, .name = "Switch analog RX", .functionPtr = &analog_receiver_switch},
+#endif
 };
 
 static const action_t rollerActions[] = {

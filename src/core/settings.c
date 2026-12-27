@@ -517,6 +517,7 @@ void settings_load(void) {
 
     // source
     g_setting.source.analog_module = ini_getl("source", "analog_module", g_setting_defaults.source.analog_module, SETTING_INI);
+    g_setting.source.analog_switch = settings_get_bool("source", "analog_switch", false);
     g_setting.source.analog_format = ini_getl("source", "analog_format", g_setting_defaults.source.analog_format, SETTING_INI);
     g_setting.source.analog_auto = ini_getl("source", "analog_auto", g_setting_defaults.source.analog_auto, SETTING_INI);
     g_setting.source.analog_ratio = ini_getl("source", "analog_ratio", g_setting_defaults.source.analog_ratio, SETTING_INI);
@@ -676,6 +677,12 @@ void settings_load(void) {
             long sharp = ini_getl("image", keys[i], legacy, SETTING_INI);
             g_setting.image.sharpness[i].set = (sharp >= 0 && sharp <= 255);
             g_setting.image.sharpness[i].value = g_setting.image.sharpness[i].set ? (uint8_t)sharp : 0;
+        }
+        static const char *const bri_keys[SETTING_SHARPNESS_COUNT] = {"ana_brightness_builtin", "ana_brightness_module", "ana_brightness_av_in"};
+        for (int i = 0; i < SETTING_SHARPNESS_COUNT; i++) {
+            long bri = ini_getl("image", bri_keys[i], -1, SETTING_INI);
+            g_setting.image.ana_brightness[i].set = (bri >= 0 && bri <= 255);
+            g_setting.image.ana_brightness[i].value = g_setting.image.ana_brightness[i].set ? (uint8_t)bri : 0;
         }
     }
     g_setting.image.hdzero.brightness = ini_getl("image", "hdzero_brightness", brightness, SETTING_INI);

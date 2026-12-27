@@ -38,11 +38,18 @@ is_av_in:
         1: Internal/External Analog Module
 
 */
+static uint8_t default_sharpness;
+
+uint8_t TP2825_default_sharpness(void) {
+    return default_sharpness;
+}
+
 void TP2825_init(bool is_av_in, bool is_pal) {
     TP2825_close();
     usleep(1000);
     TP2825_open();
     usleep(1000);
+    default_sharpness = I2C_Read(ADDR_TP2825, 0x12); // as the reset left it
 
     I2C_Write(ADDR_TP2825, 0x02, is_av_in ? 0x44 : 0x40);
     I2C_Write(ADDR_TP2825, 0x03, 0x25);

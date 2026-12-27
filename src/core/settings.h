@@ -170,6 +170,7 @@ typedef struct {
     setting_image_video_t analog;
     setting_image_video_t hdzero;
     setting_sharpness_t sharpness[SETTING_SHARPNESS_COUNT];
+    setting_sharpness_t ana_brightness[SETTING_SHARPNESS_COUNT]; // decoder brightness (register 0x11), same inputs
 } setting_image_t;
 
 typedef struct {
@@ -346,7 +347,8 @@ typedef enum {
 } setting_sources_hdzero_bw_t;
 
 typedef struct {
-    setting_sources_analog_module_t analog_module;
+    setting_sources_analog_module_t analog_module; // the analog receiver in use
+    bool analog_switch; // Goggle 2 "Switch": a button swaps analog_module, the expansion module stays powered
     setting_sources_analog_format_t analog_format; // 0=NTSC, 1= PAL
     bool analog_auto;                               // G1: auto-detect NTSC/PAL (gates AV_in_detect)
     setting_sources_analog_ratio_t analog_ratio;    // 0=4:3, 1=16:9

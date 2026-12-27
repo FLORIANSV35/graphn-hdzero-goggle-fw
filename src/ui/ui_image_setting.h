@@ -11,14 +11,18 @@ extern "C" {
 
 #define IMS_CANVAS_WIDTH  430
 #if defined(HDZGOGGLE2)
-// one more row: the analog sharpness (TP2825 register 0x12)
-#define IMS_CANVAS_HEIGHT 215
-#define IMS_ITEM_COUNT    9
+// two more rows: the analog decoder's brightness and sharpness
+#define IMS_CANVAS_HEIGHT 240
+#define IMS_ITEM_COUNT    10
 #else
 #define IMS_CANVAS_HEIGHT 190
 #define IMS_ITEM_COUNT    8
 #endif
+#if defined(HDZGOGGLE2)
+#define SLIDER_XSTART     200 // room for the "... ANA:" titles
+#else
 #define SLIDER_XSTART     170
+#endif
 #define SLIDER_XEND       350
 #define SLIDER_WIDTH      5
 
@@ -54,6 +58,9 @@ void ims_set_source(setting_image_source_t source);
 void ims_switch_source(setting_image_source_t source);
 setting_image_source_t ims_get_source(void);
 void image_settings_apply(setting_image_source_t source);
+#if defined(HDZGOGGLE2)
+void ims_apply_sharpness(void);
+#endif
 
 void change_oled_brightness(uint8_t key);
 
