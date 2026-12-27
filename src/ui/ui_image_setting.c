@@ -52,6 +52,16 @@ enum {
 #define IMS_ROW_EXTRA 25 // the sharpness row sits above Panel Auto Off
 #define TP2825_REG_SHARPNESS 0x12
 static bool ims_sharp_touched; // the slider was moved since this page was opened
+
+// The sharpness slot of an analog input. Dual (auto_protocol_detect) always uses the built-in receiver.
+static setting_sharpness_t *ims_sharpness(bool is_av_in) {
+    setting_sharpness_input_t input = SETTING_SHARPNESS_BUILTIN;
+    if (is_av_in)
+        input = SETTING_SHARPNESS_AV_IN;
+    else if (g_setting.source.analog_module == SETTING_SOURCES_ANALOG_MODULE_EXTERNAL && !g_setting.source.auto_protocol_detect)
+        input = SETTING_SHARPNESS_MODULE;
+    return &g_setting.image.sharpness[input];
+}
 #else
 #define IMS_ROW_EXTRA 0
 #endif
@@ -128,7 +138,8 @@ static void ims_page_init(setting_image_source_t source) {
     ims_page.items[IMS_SHARPNESS].range[0] = 0;
     ims_page.items[IMS_SHARPNESS].range[1] = 255;
     // the value the chip has now, unless one was saved
-    ims_page.items[IMS_SHARPNESS].value = video->sharpness_set ? video->sharpness : I2C_Read(ADDR_TP2825, TP2825_REG_SHARPNESS);
+    const setting_sharpness_t *sharp = ims_sharpness(ims_analog_is_av_in);
+    ims_page.items[IMS_SHARPNESS].value = sharp->set ? sharp->value : I2C_Read(ADDR_TP2825, TP2825_REG_SHARPNESS);
     ims_page.items[IMS_SHARPNESS].state = 0;
     ims_sharp_touched = false;
 #endif
@@ -264,8 +275,12 @@ void image_settings_apply(setting_image_source_t source) {
     Set_Saturation(video->saturation);
     Set_Contrast(video->contrast);
 #if defined(HDZGOGGLE2)
-    if (source == SETTING_IMAGE_SOURCE_ANALOG && video->sharpness_set)
-        I2C_Write(ADDR_TP2825, TP2825_REG_SHARPNESS, video->sharpness);
+    if (source == SETTING_IMAGE_SOURCE_ANALOG) {
+        // Source_AV() resets the decoder: an input without a saved value has the chip's own.
+        const setting_sharpness_t *sharp = ims_sharpness(g_hw_stat.is_av_in);
+        if (sharp->set)
+            I2C_Write(ADDR_TP2825, TP2825_REG_SHARPNESS, sharp->value);
+    }
 #endif
 }
 
@@ -305,10 +320,13 @@ static void save_image_source(setting_image_source_t source, const setting_image
     ini_putl("image", key, video->saturation, SETTING_INI);
     snprintf(key, sizeof(key), "%scontrast", prefix);
     ini_putl("image", key, video->contrast, SETTING_INI);
+#if defined(HDZGOGGLE2)
     if (source == SETTING_IMAGE_SOURCE_ANALOG) {
-        snprintf(key, sizeof(key), "%ssharpness", prefix);
-        ini_putl("image", key, video->sharpness_set ? video->sharpness : -1, SETTING_INI);
+        static const char *const keys[SETTING_SHARPNESS_COUNT] = {"sharpness_builtin", "sharpness_module", "sharpness_av_in"};
+        for (int i = 0; i < SETTING_SHARPNESS_COUNT; i++)
+            ini_putl("image", keys[i], g_setting.image.sharpness[i].set ? g_setting.image.sharpness[i].value : -1, SETTING_INI);
     }
+#endif
 
     // Keep the legacy values current for older firmware versions.
     ini_putl("image", "brightness", video->brightness, SETTING_INI);
@@ -388,8 +406,9 @@ void ims_save() {
     video->contrast = ims_page.items[IMS_CONTRAST].value;
 #if defined(HDZGOGGLE2)
     if (ims_source == SETTING_IMAGE_SOURCE_ANALOG && ims_sharp_touched) {
-        video->sharpness = ims_page.items[IMS_SHARPNESS].value;
-        video->sharpness_set = true;
+        setting_sharpness_t *sharp = ims_sharpness(ims_analog_is_av_in);
+        sharp->value = ims_page.items[IMS_SHARPNESS].value;
+        sharp->set = true;
     }
 #endif
     save_image_source(ims_source, video);
@@ -468,6 +487,7 @@ uint8_t ims_key(uint8_t key) {
             } else if (ims_page.selection == IMS_RESET) { //"Reset All"
                 g_setting.image.analog = g_setting_defaults.image.analog;
                 g_setting.image.hdzero = g_setting_defaults.image.hdzero;
+                memset(g_setting.image.sharpness, 0, sizeof(g_setting.image.sharpness));
                 save_image_source(SETTING_IMAGE_SOURCE_ANALOG, &g_setting.image.analog);
                 save_image_source(SETTING_IMAGE_SOURCE_HDZERO, &g_setting.image.hdzero);
                 ims_page.items[IMS_PANEL].value = g_setting_defaults.image.oled;

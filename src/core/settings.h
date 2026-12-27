@@ -148,17 +148,28 @@ typedef struct {
     uint8_t brightness;
     uint8_t saturation;
     uint8_t contrast;
-    // Goggle 2, analog only: TP2825 register 0x12 (sharpness). Left alone (the chip's own value) until the
-    // user moves the slider in the image settings.
-    uint8_t sharpness;
-    bool sharpness_set;
 } setting_image_video_t;
+
+// Goggle 2: sharpness (TP2825 register 0x12) of each input that goes through the analog decoder. An input
+// keeps the chip's own value until the user moves the slider while on it.
+typedef enum {
+    SETTING_SHARPNESS_BUILTIN, // built-in analog receiver
+    SETTING_SHARPNESS_MODULE,  // expansion module
+    SETTING_SHARPNESS_AV_IN,
+    SETTING_SHARPNESS_COUNT
+} setting_sharpness_input_t;
+
+typedef struct {
+    uint8_t value;
+    bool set;
+} setting_sharpness_t;
 
 typedef struct {
     uint8_t oled;
     uint8_t auto_off; // 0=1min,1=3min,2=4min,3=5min,4=never,
     setting_image_video_t analog;
     setting_image_video_t hdzero;
+    setting_sharpness_t sharpness[SETTING_SHARPNESS_COUNT];
 } setting_image_t;
 
 typedef struct {
