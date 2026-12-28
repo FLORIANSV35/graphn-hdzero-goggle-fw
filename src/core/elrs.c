@@ -74,6 +74,7 @@ static inline int compat_sem_timedwait(sem_t *sem, const struct timespec *abs_ti
 #include "module/module.h"
 #include "ui/page_common.h"
 #include "ui/page_scannow.h"
+#include "ui/page_source.h"
 #include "ui/page_version.h"
 
 static mspState_e input_state;
@@ -596,6 +597,21 @@ void msp_process_packet() {
             handle_osd(packet.payload, packet.payload_size);
             break;
         case MSP_SET_HT_ENABLE:
+#if defined(HDZGOGGLE2)
+            // Analog Module "Switch" with the head tracker off: the radio's "HT Enable" is free,
+            // each time it turns on swaps the built-in receiver and the expansion module.
+            if (packet.payload_size > 0 && g_setting.source.analog_switch && !g_setting.ht.enable) {
+                static bool radio_on = false;
+                const bool on = packet.payload[0] != 0;
+                if (on && !radio_on && g_app_state == APP_STATE_VIDEO) {
+                    pthread_mutex_lock(&lvgl_mutex);
+                    analog_receiver_switch();
+                    pthread_mutex_unlock(&lvgl_mutex);
+                }
+                radio_on = on;
+                break;
+            }
+#endif
             if (packet.payload_size > 0) {
                 headtracking_enabled = packet.payload[0];
                 if (headtracking_enabled) {
