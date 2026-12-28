@@ -7,6 +7,8 @@
 #include "hardware.h"
 #include "i2c.h"
 #include <log/log.h>
+
+#include "tp2825-filter.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -85,6 +87,8 @@ void TP2825_init(bool is_av_in, bool is_pal) {
     I2C_Write(ADDR_TP2825, 0x25, 0x28);
 
     I2C_Write(ADDR_TP2825, 0x06, 0x80);
+
+    TP2825_Filter_Init();
 
     LOGI("TP2825 init: is_av_in=%d, is_pal=%d", is_av_in, is_pal);
 }

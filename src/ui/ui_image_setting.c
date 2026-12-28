@@ -15,6 +15,7 @@
 #include "driver/i2c.h"
 #include "driver/screen.h"
 #include "driver/tp2825.h"
+#include "driver/tp2825-filter.h"
 #include "lang/language.h"
 #include "ui/page_common.h"
 
@@ -44,6 +45,7 @@ enum {
 #if defined(HDZGOGGLE2)
     IMS_ANA_BRIGHTNESS, // analog only
     IMS_SHARPNESS,      // analog only
+    IMS_FILTER,         // analog only
 #endif
     IMS_AUTO_OFF,
     IMS_BACK,
@@ -71,6 +73,10 @@ static setting_sharpness_t *ims_sharpness(bool is_av_in) {
     return &g_setting.image.sharpness[ims_analog_input(is_av_in)];
 }
 
+static setting_sharpness_t *ims_ana_filter(bool is_av_in) {
+    return &g_setting.image.ana_filter[ims_analog_input(is_av_in)];
+}
+
 static setting_sharpness_t *ims_ana_brightness(bool is_av_in) {
     return &g_setting.image.ana_brightness[ims_analog_input(is_av_in)];
 }
@@ -95,7 +101,7 @@ static void ims_page_init(setting_image_source_t source) {
     int16_t extra = 0;
 #if defined(HDZGOGGLE2)
     if (source == SETTING_IMAGE_SOURCE_ANALOG)
-        extra = 50;
+        extra = 75;
 #endif
 
     ims_page.items[IMS_SOURCE].x = x;
@@ -167,9 +173,21 @@ static void ims_page_init(setting_image_source_t source) {
     ims_page.items[IMS_SHARPNESS].range[1] = 255;
     // the value the chip has now, unless one was saved
     const setting_sharpness_t *sharp = ims_sharpness(ims_analog_is_av_in);
-    ims_page.items[IMS_SHARPNESS].value = sharp->set ? sharp->value : I2C_Read(ADDR_TP2825, TP2825_REG_SHARPNESS);
+    ims_page.items[IMS_SHARPNESS].value = sharp->set ? sharp->value : TP2825_default_sharpness();
     ims_page.items[IMS_SHARPNESS].state = 0;
     ims_sharp_touched = false;
+#endif
+
+#if defined(HDZGOGGLE2)
+    ims_page.items[IMS_FILTER].x = x;
+    ims_page.items[IMS_FILTER].y = y + 175;
+    ims_page.items[IMS_FILTER].type = 1;
+    snprintf(buf, sizeof(buf), "%s ANA:", _lang("Filter"));
+    snprintf(ims_page.items[IMS_FILTER].title, sizeof(ims_page.items[IMS_FILTER].title), "%s", buf);
+    ims_page.items[IMS_FILTER].range[0] = 0;
+    ims_page.items[IMS_FILTER].range[1] = TP2825_FILTER_COUNT - 1;
+    ims_page.items[IMS_FILTER].value = ims_ana_filter(ims_analog_is_av_in)->value;
+    ims_page.items[IMS_FILTER].state = 0;
 #endif
 
     ims_page.items[IMS_AUTO_OFF].x = x;
@@ -215,7 +233,7 @@ static void ims_draw_loading_status(int16_t x, int16_t y) {
 // the sharpness row only exists for the analog source
 static bool ims_item_enabled(uint8_t index) {
 #if defined(HDZGOGGLE2)
-    if (index == IMS_SHARPNESS || index == IMS_ANA_BRIGHTNESS)
+    if (index == IMS_SHARPNESS || index == IMS_ANA_BRIGHTNESS || index == IMS_FILTER)
         return ims_source == SETTING_IMAGE_SOURCE_ANALOG;
 #endif
     (void)index;
@@ -259,6 +277,14 @@ static void show_ims_slider(uint8_t index) {
         break;
     }
 
+#if defined(HDZGOGGLE2)
+    case IMS_FILTER: {
+        static const char *const names[TP2825_FILTER_COUNT] = {"Off", "Normal", "Soft", "Sharp", "Range"};
+        snprintf(buf, sizeof(buf), "%s", _lang(names[p_slider->value]));
+        break;
+    }
+#endif
+
     default:
         snprintf(buf, sizeof(buf), "%d", p_slider->value);
         break;
@@ -299,6 +325,7 @@ void ims_update() {
 // The analog receiver changed without a decoder reset: its own sharpness, or the chip's.
 void ims_apply_sharpness(void) {
     const setting_sharpness_t *sharp = ims_sharpness(g_hw_stat.is_av_in);
+    TP2825_Set_Filter(ims_ana_filter(g_hw_stat.is_av_in)->value);
     I2C_Write(ADDR_TP2825, TP2825_REG_SHARPNESS, sharp->set ? sharp->value : TP2825_default_sharpness());
     const setting_sharpness_t *bri = ims_ana_brightness(g_hw_stat.is_av_in);
     I2C_Write(ADDR_TP2825, TP2825_REG_BRIGHTNESS, bri->set ? bri->value : TP2825_BRIGHTNESS_INIT);
@@ -315,6 +342,8 @@ void image_settings_apply(setting_image_source_t source) {
 #if defined(HDZGOGGLE2)
     if (source == SETTING_IMAGE_SOURCE_ANALOG) {
         // Source_AV() resets the decoder: an input without a saved value has the chip's own.
+        TP2825_Set_Filter(ims_ana_filter(g_hw_stat.is_av_in)->value);
+
         const setting_sharpness_t *bri = ims_ana_brightness(g_hw_stat.is_av_in);
         if (bri->set)
             I2C_Write(ADDR_TP2825, TP2825_REG_BRIGHTNESS, bri->value);
@@ -369,6 +398,9 @@ static void save_image_source(setting_image_source_t source, const setting_image
         static const char *const bri_keys[SETTING_SHARPNESS_COUNT] = {"ana_brightness_builtin", "ana_brightness_module", "ana_brightness_av_in"};
         for (int i = 0; i < SETTING_SHARPNESS_COUNT; i++)
             ini_putl("image", bri_keys[i], g_setting.image.ana_brightness[i].set ? g_setting.image.ana_brightness[i].value : -1, SETTING_INI);
+        static const char *const filter_keys[SETTING_SHARPNESS_COUNT] = {"ana_filter_builtin", "ana_filter_module", "ana_filter_av_in"};
+        for (int i = 0; i < SETTING_SHARPNESS_COUNT; i++)
+            ini_putl("image", filter_keys[i], g_setting.image.ana_filter[i].value, SETTING_INI);
     }
 #endif
 
@@ -459,6 +491,11 @@ void ims_save() {
         bri->value = ims_page.items[IMS_ANA_BRIGHTNESS].value;
         bri->set = true;
     }
+    if (ims_source == SETTING_IMAGE_SOURCE_ANALOG) {
+        setting_sharpness_t *filter = ims_ana_filter(ims_analog_is_av_in);
+        filter->value = ims_page.items[IMS_FILTER].value;
+        filter->set = true;
+    }
 #endif
     save_image_source(ims_source, video);
     image_settings_apply(ims_source);
@@ -538,6 +575,7 @@ uint8_t ims_key(uint8_t key) {
                 g_setting.image.hdzero = g_setting_defaults.image.hdzero;
                 memset(g_setting.image.sharpness, 0, sizeof(g_setting.image.sharpness));
                 memset(g_setting.image.ana_brightness, 0, sizeof(g_setting.image.ana_brightness));
+                memset(g_setting.image.ana_filter, 0, sizeof(g_setting.image.ana_filter));
                 save_image_source(SETTING_IMAGE_SOURCE_ANALOG, &g_setting.image.analog);
                 save_image_source(SETTING_IMAGE_SOURCE_HDZERO, &g_setting.image.hdzero);
                 ims_page.items[IMS_PANEL].value = g_setting_defaults.image.oled;
@@ -546,6 +584,7 @@ uint8_t ims_key(uint8_t key) {
                 ims_page.items[IMS_CONTRAST].value = settings_image_video_defaults(ims_source)->contrast;
                 ims_page.items[IMS_AUTO_OFF].value = g_setting_defaults.image.auto_off;
 #if defined(HDZGOGGLE2)
+                ims_page.items[IMS_FILTER].value = 0;
                 ims_ana_bri_touched = false;
                 ims_sharp_touched = false; // back to "not set": the chip keeps its own value from the next start of the analog input
 #endif
@@ -647,6 +686,11 @@ uint8_t ims_key(uint8_t key) {
                 I2C_Write(ADDR_TP2825, TP2825_REG_BRIGHTNESS, value);
                 ims_ana_bri_touched = true;
             }
+            break;
+
+        case IMS_FILTER:
+            if (key != DIAL_KEY_CLICK)
+                TP2825_Set_Filter(value);
             break;
 
         case IMS_SHARPNESS:

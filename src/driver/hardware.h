@@ -126,6 +126,9 @@ void Analog_Module_Power_Prepare(void);
 
 int HDZERO_detect();
 int AV_in_detect();
+#if defined(HDZGOGGLE2)
+void AV_Hold_Reset(void); // the next picture comes from another transmitter
+#endif
 int HDMI_in_detect();
 
 int Get_VideoLatancy_status(); // ret: 0=unlocked, 1=locked

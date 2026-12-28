@@ -684,6 +684,12 @@ void settings_load(void) {
             g_setting.image.ana_brightness[i].set = (bri >= 0 && bri <= 255);
             g_setting.image.ana_brightness[i].value = g_setting.image.ana_brightness[i].set ? (uint8_t)bri : 0;
         }
+        static const char *const filter_keys[SETTING_SHARPNESS_COUNT] = {"ana_filter_builtin", "ana_filter_module", "ana_filter_av_in"};
+        for (int i = 0; i < SETTING_SHARPNESS_COUNT; i++) {
+            long filter = ini_getl("image", filter_keys[i], 0, SETTING_INI);
+            g_setting.image.ana_filter[i].set = (filter > 0 && filter < 5);
+            g_setting.image.ana_filter[i].value = g_setting.image.ana_filter[i].set ? (uint8_t)filter : 0;
+        }
     }
     g_setting.image.hdzero.brightness = ini_getl("image", "hdzero_brightness", brightness, SETTING_INI);
     g_setting.image.hdzero.saturation = ini_getl("image", "hdzero_saturation", saturation, SETTING_INI);

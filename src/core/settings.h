@@ -171,6 +171,7 @@ typedef struct {
     setting_image_video_t hdzero;
     setting_sharpness_t sharpness[SETTING_SHARPNESS_COUNT];
     setting_sharpness_t ana_brightness[SETTING_SHARPNESS_COUNT]; // decoder brightness (register 0x11), same inputs
+    setting_sharpness_t ana_filter[SETTING_SHARPNESS_COUNT];     // tp2825_filter_t, same inputs
 } setting_image_t;
 
 typedef struct {

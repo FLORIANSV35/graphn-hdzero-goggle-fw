@@ -11,6 +11,7 @@
 #include "driver/dm5680.h"
 #include "driver/gpio.h"
 #include "gpadc.h"
+#include "hardware.h"
 #include "i2c.h"
 
 #include "../core/settings.h"
@@ -78,6 +79,9 @@ static void rtc6715_init(bool power_on, bool audio_on) {
 }
 
 static void rtc6715_set_ch(int ch) {
+#if defined(HDZGOGGLE2)
+    AV_Hold_Reset();
+#endif
     const uint32_t tab[48] = {
         0x2a05, 0x299b, 0x2991, 0x2987, 0x291d, 0x2913, 0x2909, 0x289f, // band A
         0x2903, 0x290c, 0x2916, 0x291f, 0x2989, 0x2992, 0x299c, 0x2a05, // band B

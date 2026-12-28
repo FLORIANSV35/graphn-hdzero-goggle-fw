@@ -3,6 +3,7 @@
 #if HDZGOGGLE2
 
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,6 +30,7 @@
 #include "msp_displayport.h"
 #include "screen.h"
 #include "tp2825.h"
+#include "tp2825-filter.h"
 #include "uart.h"
 #include "ui/ui_porting.h"
 #include "util/system.h"
@@ -849,6 +851,7 @@ void Source_AV(bool is_av_in) {
     I2C_Write(ADDR_FPGA, 0x8C, 0x00);
 
     g_hw_stat.is_av_in = is_av_in;
+    AV_Hold_Reset();
 
     TP2825_init(is_av_in, g_setting.source.analog_format);
 
@@ -885,10 +888,25 @@ void Source_AV(bool is_av_in) {
 }
 
 #define AV_DET_SWITCH_CNT 1
+// anti-roll hold (Filter ANA), from 0x1bd/kvhdz-firmware
+#define AV_DET_SWITCH_HOLD_CNT 20  // readings before switching NTSC/PAL while holding
+#define AV_DET_RELEASE_CNT     30  // readings without any sync before the camera is forgotten
+#define AV_DET_SETTLE_CNT      100 // locked readings of a new camera before its picture is held (~10s)
+#define AV_DET_RESYNC_CNT      10  // readings with horizontal but no vertical lock before searching again
+#define AV_DET_RESETTLE_CNT    20  // locked readings before holding again after that
 #define AV_DET_LOCK_CNT   10
 #define AV_DET_DROP_CNT   5
+static atomic_bool av_hold_reset = false;
+
+void AV_Hold_Reset(void) {
+    av_hold_reset = true;
+}
+
 int AV_in_detect() // return = 1: vtmg to V536 changed
 {
+    static int unlocked_cnt = 0, vlost_cnt = 0;
+    static int settle_cnt = AV_DET_SETTLE_CNT; // locked readings left until the picture is held
+    static bool hold = false;
     static int det_last = -1;
     static int det_cnt = 0, det2_cnt = 0;
     static int64_t locked_since_ms = 0; // when the decoder locked on the current standard, 0 = not locked
@@ -914,13 +932,36 @@ int AV_in_detect() // return = 1: vtmg to V536 changed
         }
 
         det_cnt = det2_cnt = 0;
+        settle_cnt = AV_DET_SETTLE_CNT;
+        hold = false;
     } else if (g_hw_stat.source_mode == SOURCE_MODE_AV) { // detect in AV_in/Module_bay mode
+        // Only forget the camera when there has been no trace of a sync for a while
+        unlocked_cnt = (rdat & 0x40) ? 0 : unlocked_cnt + 1;
+        if (atomic_exchange(&av_hold_reset, false) || unlocked_cnt >= AV_DET_RELEASE_CNT || !TP2825_Filter_Active()) {
+            settle_cnt = AV_DET_SETTLE_CNT;
+            if (hold) {
+                hold = false;
+                TP2825_Set_Hold(false, false);
+            }
+        }
+        // A good signal without vertical lock: holding on to the wrong position
+        vlost_cnt = (hold && (rdat & 0x48) == 0x40) ? vlost_cnt + 1 : 0;
+        if (vlost_cnt >= AV_DET_RESYNC_CNT) {
+            LOGI("AV_in_detect -- resync: rdat = %02x", rdat);
+            vlost_cnt = 0;
+            settle_cnt = AV_DET_RESETTLE_CNT;
+            hold = false;
+            TP2825_Set_Hold(false, false);
+        }
+        // Static must not make us believe that the camera changed mid flight
+        int const switch_cnt = hold ? AV_DET_SWITCH_HOLD_CNT : AV_DET_SWITCH_CNT;
+
         det = ((rdat & 0xC9) == (g_hw_stat.av_pal_w ? 0x48 : 0x49)) ? 1 : 0;
 
         if (det_last != det) {
             det_last = det;
             det_cnt = 0;
-        } else if (det_cnt < AV_DET_SWITCH_CNT) {
+        } else if (det_cnt < switch_cnt) {
             det_cnt++;
         }
 
@@ -929,7 +970,7 @@ int AV_in_detect() // return = 1: vtmg to V536 changed
         if (!dvr_busy)
             held_logged = false;
 
-        bool const switch_due = det && det_cnt == AV_DET_SWITCH_CNT;
+        bool const switch_due = det && det_cnt >= switch_cnt;
         // Entered in PAL (remembered): the decoder keeps reading "60 Hz" for the
         // first seconds, until it has found the sync, and that used to flip the
         // standard to NTSC and straight back (two display retimings in a row).
@@ -958,6 +999,10 @@ int AV_in_detect() // return = 1: vtmg to V536 changed
             // NTSC) from the new standard; the old re-write here keyed off
             // av_pal[is_av_in], which live switches never updated, so it
             // could clobber the fresh value with a stale one.
+            det_cnt = 0;
+            settle_cnt = AV_DET_SETTLE_CNT;
+            hold = false;
+            TP2825_Set_Hold(false, false);
             TP2825_Switch_Mode(g_hw_stat.av_pal_w);
             AV_Mode_Switch(g_hw_stat.av_pal_w);
 
@@ -1054,6 +1099,15 @@ int AV_in_detect() // return = 1: vtmg to V536 changed
             if (cur_valid != last_valid) {
                 LOGI("analog lock: %d -> %d (0 lost, 1 search, 2 locked), rdat = %02x", last_valid, cur_valid, rdat);
                 last_valid = cur_valid;
+            }
+
+            if (g_hw_stat.av_valid[g_hw_stat.is_av_in] == 2 && !hold && TP2825_Filter_Active()) {
+                if (settle_cnt > 0) {
+                    settle_cnt--;
+                } else {
+                    hold = true;
+                    TP2825_Set_Hold(true, g_hw_stat.av_pal_w);
+                }
             }
         }
     }

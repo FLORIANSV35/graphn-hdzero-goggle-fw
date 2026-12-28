@@ -11,9 +11,9 @@ extern "C" {
 
 #define IMS_CANVAS_WIDTH  430
 #if defined(HDZGOGGLE2)
-// two more rows: the analog decoder's brightness and sharpness
-#define IMS_CANVAS_HEIGHT 240
-#define IMS_ITEM_COUNT    10
+// three more rows: the analog decoder's brightness, sharpness and filter
+#define IMS_CANVAS_HEIGHT 265
+#define IMS_ITEM_COUNT    11
 #else
 #define IMS_CANVAS_HEIGHT 190
 #define IMS_ITEM_COUNT    8
