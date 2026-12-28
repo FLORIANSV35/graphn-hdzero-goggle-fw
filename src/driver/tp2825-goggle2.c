@@ -44,6 +44,12 @@ uint8_t TP2825_default_sharpness(void) {
     return default_sharpness;
 }
 
+// PAL picture window (registers 0x08/0x09), set by eye on a Goggle 2 to hide the
+// black half lines at the top left and bottom right (chip values: 0x18 and 0x20; a
+// shorter window, 0x1F, left a pink line at the bottom).
+#define TP2825_PAL_VDELAY  0x19
+#define TP2825_PAL_VACTIVE 0x20
+
 void TP2825_init(bool is_av_in, bool is_pal) {
     TP2825_close();
     usleep(1000);
@@ -57,8 +63,8 @@ void TP2825_init(bool is_av_in, bool is_pal) {
 
     if (is_pal) {
         I2C_Write(ADDR_TP2825, 0x07, 0x12);
-        I2C_Write(ADDR_TP2825, 0x08, 0x18);
-        I2C_Write(ADDR_TP2825, 0x09, 0x20);
+        I2C_Write(ADDR_TP2825, 0x08, TP2825_PAL_VDELAY);
+        I2C_Write(ADDR_TP2825, 0x09, TP2825_PAL_VACTIVE);
         I2C_Write(ADDR_TP2825, 0x0A, 0x10);
         I2C_Write(ADDR_TP2825, 0x0B, 0xD0);
     } else {
@@ -86,8 +92,8 @@ void TP2825_init(bool is_av_in, bool is_pal) {
 void TP2825_Switch_Mode(bool is_pal) {
     if (is_pal) {
         I2C_Write(ADDR_TP2825, 0x07, 0x12);
-        I2C_Write(ADDR_TP2825, 0x08, 0x18);
-        I2C_Write(ADDR_TP2825, 0x09, 0x20);
+        I2C_Write(ADDR_TP2825, 0x08, TP2825_PAL_VDELAY);
+        I2C_Write(ADDR_TP2825, 0x09, TP2825_PAL_VACTIVE);
         I2C_Write(ADDR_TP2825, 0x0A, 0x10);
         I2C_Write(ADDR_TP2825, 0x0B, 0xD0);
     } else {
